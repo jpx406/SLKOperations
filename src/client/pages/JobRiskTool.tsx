@@ -75,7 +75,7 @@ const TABS = [['risk', 'Risk profile'], ['crew', 'Crew check']] as const;
 
 export default function JobRiskTool() {
   const seed = useQuery({ queryKey: ['competency-seed'], queryFn: () => api<CompetencyHost['seed']>('/competency/slk-seed'), staleTime: Infinity });
-  const people = useQuery({ queryKey: ['competency-users'], queryFn: () => api<{ profiles: NonNullable<CompetencyHost['people']> }>('/competency/users') });
+  const people = useQuery({ queryKey: ['competency-users'], queryFn: () => api<{ profiles: NonNullable<CompetencyHost['people']>; adopted: boolean }>('/competency/users') });
   const data = useQuery({ queryKey: ['competency-risk-data'], queryFn: () => api<{ value: string | null }>('/competency/risk-data') });
   const [tab, setTab] = useState<(typeof TABS)[number][0]>('risk');
   // the Competency data as the module reads it: the saved team dataset (or SLK's people when there is none), with the people from Users & Roles
@@ -86,7 +86,7 @@ export default function JobRiskTool() {
       const { meta: _meta, ...saved } = JSON.parse(data.data.value) as Record<string, unknown>;
       s = _risk.normalizeReq({ ...JSON.parse(JSON.stringify(_risk.EMPTY)), ...saved });
     } else s = _risk.slkSeedState(seed.data);
-    return people.data.profiles.length ? _risk.syncSlkPeople(s, people.data.profiles) : s;
+    return people.data.profiles.length ? _risk.syncSlkPeople(s, people.data.profiles, people.data.adopted) : s;
   }, [seed.data, people.data, data.data]);
   const d = useMemo(() => (state ? _risk.deriveState(state) : null), [state]);
   const err = seed.error ?? people.error ?? data.error;

@@ -2109,3 +2109,26 @@ Most of this group landed in 6z.67 (sync guards, one sync at a time, the nightly
   - `npm run check` passes, with 4 new Worker tests (43 in all): a non-admin is refused, a missing password, an unknown user, and a wrong password that is logged.
   - In the preview, a wrong password shows "That password is not right" and keeps the row. With the right test password the profile is deleted (then restored locally).
   - At 390 px there is no sideways scroll and no console errors, apart from the expected 403 for the wrong password.
+
+## 6z.75: one list of people for Competency and Career Development, kept in Users & Roles
+
+- **Why:** there were three lists: Users, Competency users (set up by hand) and the Competency employee register (edited inside Competency, also filled from the CDP Progress Tracker). They drifted: a grade or step typed into the register was overwritten or kept depending on what Users & Roles had, register entries could exist with no user, and Career Development read the register.
+- **One list:** every active SLK Ops user is in Competency and Career Development, with the Viewer role until someone changes it. An admin can still delete someone from Competency (password, as in 6z.74); they are then left out until added back.
+- **The grade sets the CDP path:** G6 Step 1, G7 Step 2, G8 Step 3, G9 Step 4, G10 and above Management Development, no grade no path. Only the CDP step start is stored. Users & Roles also keeps notes (migration 0042: `step_start`, `notes`, `left_out`).
+- **Users & Roles › Competency & CDP** (was Competency users):
+  - everyone, with grade and CDP path, and a search box;
+  - the person's section gains CDP step start and notes;
+  - Excel has the CDP path (read only), step start and notes columns.
+- **Bringing in the register, once:** an admin previews then applies it. It fills only empty fields from the register, never copies the Competency role, gives a grade from the CDP step where the register had a step but no grade, and lists people whose grade sets a different step from the register's. Until it is applied, the register keeps its own values where Users & Roles is blank. After that, Users & Roles owns every field, blanks too.
+- **Competency › Administration › Employees** inside SLK Ops is read-only and follows Users & Roles. Register entries with no SLK Ops user are listed apart. The CDP Progress Tracker import updates only its own columns.
+- **Register entries with no SLK Ops user** are listed for admins in the Competency & CDP tab, with their source (SLK crew list without a login, or register only) and record count. Nothing is removed.
+- **Career Development › CDP Progress** lists everyone active on Steps 1 to 4 without tracking them by hand. Their row is saved the first time something is entered. It also fixes an old bug: name and step start showed "—" for anyone with a step.
+- **Reconciliation:** "Not in Competency" is gone (everyone active is in). Its count now reads "Competency details saved".
+- **Owner's decisions:**
+  - G6 to G9 are steps 1 to 4, G10 and above Management Development;
+  - every active user is a Competency user;
+  - register-only entries are listed for review first.
+- **Verified:**
+  - `npm run check` passes: 556 Node and 47 Worker tests. New tests cover the grade rule, step start and notes, the sync before and after the bring-in, everyone listed, someone deleted then added back, the bring-in preview and apply, and unlinked entries.
+  - In the preview, the bring-in filled 5 local people. The register showed them read-only with the 7 crew entries listed apart. A step start set in Users & Roles showed in Career Development (01 May 2025, 18 months).
+  - At 390 px there is no sideways scroll and no console errors.

@@ -48,18 +48,17 @@ export interface ReconWgUser { username: string; full_name?: string | null; emai
 export interface ReconProfile { username: string; employee_id: string | null; status: string }
 export interface ReconRegister { id: string; name?: string | null }
 
-export type FixAction = 'add_from_wg' | 'deactivate' | 'use_wg_details' | 'remove_profile' | 'competency_inactive' | 'add_profile';
+export type FixAction = 'add_from_wg' | 'deactivate' | 'use_wg_details' | 'remove_profile' | 'competency_inactive';
 export const FIX_LABEL: Record<FixAction, string> = {
   add_from_wg: 'Add to People',
   deactivate: 'Deactivate in SLK Ops',
   use_wg_details: 'Use the WIREGUARD details',
   remove_profile: 'Remove from Competency',
   competency_inactive: 'Mark inactive in Competency',
-  add_profile: 'Add to Competency as Viewer',
 };
 
 export interface ReconIssue {
-  kind: 'wg_missing' | 'not_in_wg' | 'wg_inactive' | 'details' | 'competency_orphan' | 'competency_status' | 'no_competency' | 'register_extra';
+  kind: 'wg_missing' | 'not_in_wg' | 'wg_inactive' | 'details' | 'competency_orphan' | 'competency_status' | 'register_extra';
   /** problem: the lists disagree in a way that matters; note: worth a look. */
   level: 'problem' | 'note';
   username: string;
@@ -78,7 +77,6 @@ const norm = (s: string | null | undefined) => (s ?? '').trim().replace(/\s+/g, 
 export function reconcileUsers(people: ReconPerson[], wg: ReconWgUser[] | null, profiles: ReconProfile[], register: ReconRegister[]): ReconIssue[] {
   const out: ReconIssue[] = [];
   const byUser = new Map(people.map((p) => [p.username.toLowerCase(), p]));
-  const profileOf = new Map(profiles.map((p) => [p.username.toLowerCase(), p]));
   if (wg) {
     const wgBy = new Map(wg.map((u) => [u.username.toLowerCase(), u]));
     for (const u of wg) {
@@ -109,14 +107,9 @@ export function reconcileUsers(people: ReconPerson[], wg: ReconWgUser[] | null, 
     const off = !p.active || p.wg_active === 0 || (!!w && !wgOn(w));
     if (off && pr.status === 'Active') out.push({ kind: 'competency_status', level: 'problem', username: p.username, name: p.full_name, detail: 'Deactivated in SLK Ops or WIREGUARD but Active in Competency', fix: 'competency_inactive' });
   }
-  for (const p of people) {
-    if (p.active && p.wg_active !== 0 && !profileOf.has(p.username.toLowerCase())) {
-      out.push({ kind: 'no_competency', level: 'note', username: p.username, name: p.full_name, detail: 'Active in SLK Ops but not set up in Competency', fix: 'add_profile' });
-    }
-  }
   const known = new Set<string>();
   for (const pr of profiles) { known.add(pr.username.toLowerCase()); if (pr.employee_id) known.add(pr.employee_id.toLowerCase()); }
-  // a register entry for a SLK Ops user is covered by "Not in Competency" (adding them links it)
+  // every active SLK Ops user is in Competency (6z.75), so their register entry is linked
   for (const p of people) known.add(p.username.toLowerCase());
   for (const e of register) {
     if (e.id && !known.has(e.id.toLowerCase())) {

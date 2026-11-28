@@ -13,7 +13,7 @@ import type { RuleGroup } from '../../shared/approvalRules';
 import { FILL_SCOPE_LABEL, type Category, type FillScope } from '../../shared/attendanceSheets';
 import { CODES, CODE_LIST } from '../../shared/attendance';
 import type { Role, WgStatus } from '../../shared/types';
-import { COMPETENCY_GRADES, COMPETENCY_POSITIONS, COMPETENCY_SEGMENTS, COMPETENCY_SHEET_HEADER, COMPETENCY_SHEET_WIDTHS, COMPETENCY_STATUSES, profileRowsFromSheet, type CompetencyProfile, type CompetencyRoleDef, type SheetProfileRow } from '../../shared/competencyUsers';
+import { COMPETENCY_GRADES, COMPETENCY_POSITIONS, COMPETENCY_SEGMENTS, COMPETENCY_SHEET_HEADER, COMPETENCY_SHEET_WIDTHS, COMPETENCY_STATUSES, CDP_STEPS, cdpStepForGrade, profileRowsFromSheet, type CompetencyProfile, type CompetencyRoleDef, type SheetProfileRow } from '../../shared/competencyUsers';
 import { workbook, type Cell } from '../../shared/xlsx';
 import { USER_MODULES, type UserModuleKey, type UserModules } from '../../shared/modules';
 import { FIX_LABEL, type FixAction, type ReconIssue } from '../../shared/userAdmin';
@@ -49,7 +49,7 @@ function useConfig() {
 export function AdminUsers() {
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') ?? 'people';
-  const tabs = [['people', 'Users'], ['roles', 'Roles'], ['matrix', 'Role permissions'], ['competency', 'Competency users'], ['approvals', 'Approvals'], ['attendance', 'Attendance categories'], ['reconcile', 'Reconciliation'], ['sync', 'WIREGUARD sync'], ['history', 'Recent changes']] as const;
+  const tabs = [['people', 'Users'], ['roles', 'Roles'], ['matrix', 'Role permissions'], ['competency', 'Competency & CDP'], ['approvals', 'Approvals'], ['attendance', 'Attendance categories'], ['reconcile', 'Reconciliation'], ['sync', 'WIREGUARD sync'], ['history', 'Recent changes']] as const;
   return (
     <section aria-labelledby="admin-title">
       <PageTitle><span id="admin-title">Users &amp; roles</span></PageTitle>
@@ -473,8 +473,7 @@ function DeleteUser({ user, onCancel, onDeleted, onDeactivate, deactivating }: {
 interface ReconReply { issues: ReconIssue[]; counts: { people: number; wireguard: number | null; competency: number; register: number }; wgError: string | null }
 const ISSUE_TITLE: Record<ReconIssue['kind'], string> = {
   wg_missing: 'Missing from People', not_in_wg: 'Not in WIREGUARD', wg_inactive: 'Switched off in WIREGUARD', details: 'Different details',
-  competency_orphan: 'Competency user without a SLK Ops user', competency_status: 'Still active in Competency', no_competency: 'Not in Competency',
-  register_extra: 'Only in the Competency register',
+  competency_orphan: 'Competency user without a SLK Ops user', competency_status: 'Still active in Competency',  register_extra: 'Only in the Competency register',
 };
 
 /** People, Competency users and WIREGUARD compared, with a fix for each difference (6z.38). WIREGUARD is never changed. */
@@ -502,7 +501,7 @@ function Reconciliation() {
         <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
           <span className="rounded-md border border-border px-2.5 py-1">People <b className="font-mono">{q.data.counts.people}</b></span>
           <span className="rounded-md border border-border px-2.5 py-1">WIREGUARD <b className="font-mono">{q.data.counts.wireguard ?? '—'}</b></span>
-          <span className="rounded-md border border-border px-2.5 py-1">Competency users <b className="font-mono">{q.data.counts.competency}</b></span>
+          <span className="rounded-md border border-border px-2.5 py-1">Competency details saved <b className="font-mono">{q.data.counts.competency}</b></span>
           <span className="rounded-md border border-border px-2.5 py-1">Competency register <b className="font-mono">{q.data.counts.register}</b></span>
           <label className="ml-auto"><span className="sr-only">Show</span>
             <Select className={`${inputClass} w-56`} value={show} onChange={(e) => setShow(e.target.value as 'problem' | 'all')}>
@@ -1135,29 +1134,30 @@ function ApprovalsPanel() {
   );
 }
 
-// ---- Competency users (6z.35) ----------------------------------------------------------------------------------------
+// ---- Competency & CDP (6z.35, one list since 6z.75) ------------------------------------------------------------------
 // The Competency role is separate from the SLK Ops role: the SLK Ops role (and the Role permissions tab) opens the
 // app's tabs; the Competency role decides what the person can see and do inside the Competency system. The rest is
-// what the Competency employee register needs about them, copied into it whenever Competency opens.
+// what Competency and Career Development need about them, copied into the Competency register whenever it opens.
+// Every active user is in Competency unless an admin left them out; the grade sets the CDP path.
 
-interface CompetencyRow extends CompetencyProfile { name: string; email: string | null; country: string; active: number }
-interface CompetencyUsersReply { roles: CompetencyRoleDef[]; profiles: CompetencyRow[] }
+interface CompetencyRow extends CompetencyProfile { name: string; email: string | null; country: string; active: number; step: string; saved: boolean }
+interface CompetencyUsersReply { roles: CompetencyRoleDef[]; profiles: CompetencyRow[]; leftOut: { username: string; name: string }[]; adopted: boolean }
 const useCompetencyUsers = () => useQuery({ queryKey: ['competency-users'], queryFn: () => api<CompetencyUsersReply>('/competency/users') });
 
 function PersonCompetency({ username, name, onSaved }: { username: string; name: string; onSaved?: (msg: string) => void }) {
   const qc = useQueryClient();
   const q = useCompetencyUsers();
   const cur = q.data?.profiles.find((p) => p.username.toLowerCase() === username.toLowerCase());
-  const blank = { role: 'Viewer', employee_id: '', position: '', grade: '', segment: 'SLK', location: '', hire_date: '', mentor: '', status: 'Active' };
+  const blank = { role: 'Viewer', employee_id: '', position: '', grade: '', segment: 'SLK', location: '', hire_date: '', step_start: '', mentor: '', status: 'Active', notes: '' };
   const [f, setF] = useState<typeof blank | null>(null);
   const v = f ?? (cur ? { role: cur.role, employee_id: cur.employee_id ?? '', position: cur.position ?? '', grade: cur.grade ? String(cur.grade) : '', segment: cur.segment, location: cur.location ?? '',
-    hire_date: cur.hire_date ?? '', mentor: cur.mentor ?? '', status: cur.status } : blank);
+    hire_date: cur.hire_date ?? '', step_start: cur.step_start ?? '', mentor: cur.mentor ?? '', status: cur.status, notes: cur.notes ?? '' } : blank);
   const [msg, setMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const set = (k: keyof typeof blank, val: string) => { setMsg(null); setF({ ...v, [k]: val }); };
   const done = (text: string) => { setMsg({ tone: 'success', text }); setF(null); qc.invalidateQueries({ queryKey: ['competency-users'] }); onSaved?.(text); };
   const save = useMutation({
     mutationFn: () => api(`/competency/users/${encodeURIComponent(username)}`, { method: 'PUT', json: { ...v, grade: v.grade ? Number(v.grade) : null } }),
-    onSuccess: () => done(`Competency profile saved for ${name}`),
+    onSuccess: () => done(cur ? `Competency details saved for ${name}` : `${name} is back in Competency`),
     onError: (e: ApiError) => setMsg({ tone: 'danger', text: e.message }),
   });
   const isAdmin = useMe().data?.role === 'admin';
@@ -1167,22 +1167,31 @@ function PersonCompetency({ username, name, onSaved }: { username: string; name:
   const roles = q.data.roles;
   const edits = roles.find((r) => r.name === v.role)?.edit;
   const id = (k: string) => `comp-${k}-${username}`;
+  const path = cdpStepForGrade(v.grade ? Number(v.grade) : null);
+  const wasDeleted = q.data.leftOut.some((u) => u.username.toLowerCase() === username.toLowerCase());
   return (
     <div className="mb-5 rounded-md border border-border border-l-4 border-l-accent-text p-3">
-      <p className="label-caps mb-1 text-text-muted">Competency system {cur ? '' : '· not a user yet'}</p>
-      <p className="mb-3 text-xs text-text-subtle">Separate from the SLK Ops role: that one opens the app’s tabs, this one decides what {name} can see and do in Competency. Copied into the Competency employee register when Competency opens.</p>
+      <p className="label-caps mb-1 text-text-muted">Competency and Career Development {cur ? '' : wasDeleted ? '· deleted' : '· not in'}</p>
+      <p className="mb-3 text-xs text-text-subtle">
+        {cur
+          ? <>The Competency role is separate from the SLK Ops role: that one opens the app’s tabs, this one decides what {name} can see and do in Competency. The grade sets the CDP path. Competency and Career Development show these details the next time they open.</>
+          : wasDeleted ? <>An admin deleted {name} from Competency and Career Development. Fill in their details to add them back.</> : <>{name}’s SLK Ops access is off, so they are not in Competency. Saving details here adds them anyway.</>}
+      </p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field id={id('role')} label="Competency role" hint={edits ? 'Can change Competency data' : 'Reads only'}>
           <Select id={id('role')} className={inputClass} value={v.role} onChange={(e) => set('role', e.target.value)}>{roles.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}</Select>
         </Field>
-        <Field id={id('emp')} label="Employee record" hint="Their ID in the Competency employee register">
+        <Field id={id('emp')} label="Employee record" hint="Their ID in the Competency register, if not their username">
           <input id={id('emp')} className={inputClass} value={v.employee_id} placeholder={username} onChange={(e) => set('employee_id', e.target.value)} />
         </Field>
         <Field id={id('pos')} label="Position">
           <Select id={id('pos')} className={inputClass} value={v.position} onChange={(e) => set('position', e.target.value)}><option value="">Not set</option>{COMPETENCY_POSITIONS.map((p) => <option key={p}>{p}</option>)}</Select>
         </Field>
-        <Field id={id('grade')} label="Grade">
+        <Field id={id('grade')} label="Grade" hint={path ? `CDP path: ${path}` : 'No grade, no CDP path'}>
           <Select id={id('grade')} className={inputClass} value={v.grade} onChange={(e) => set('grade', e.target.value)}><option value="">Not set</option>{COMPETENCY_GRADES.map((g) => <option key={g} value={g}>G{g}</option>)}</Select>
+        </Field>
+        <Field id={id('stepstart')} label="CDP step start" hint="When they started their current step">
+          <input id={id('stepstart')} type="date" className={inputClass} value={v.step_start} disabled={!path} onChange={(e) => set('step_start', e.target.value)} />
         </Field>
         <Field id={id('seg')} label="Segment">
           <Select id={id('seg')} className={inputClass} value={v.segment} onChange={(e) => set('segment', e.target.value)}>{COMPETENCY_SEGMENTS.map((x) => <option key={x}>{x}</option>)}</Select>
@@ -1196,18 +1205,21 @@ function PersonCompetency({ username, name, onSaved }: { username: string; name:
         <Field id={id('status')} label="Status">
           <Select id={id('status')} className={inputClass} value={v.status} onChange={(e) => set('status', e.target.value)}>{COMPETENCY_STATUSES.map((x) => <option key={x}>{x}</option>)}</Select>
         </Field>
+        <div className="sm:col-span-2">
+          <Field id={id('notes')} label="Notes"><input id={id('notes')} className={inputClass} value={v.notes} maxLength={300} onChange={(e) => set('notes', e.target.value)} /></Field>
+        </div>
       </div>
       {msg && <div className="mt-2"><Banner tone={msg.tone}>{msg.text}</Banner></div>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>{cur ? 'Save Competency profile' : 'Make a Competency user'}</Button>
-        {cur && isAdmin && !deleting && <Button size="sm" variant="ghost" onClick={() => setDeleting(true)}><Trash2 aria-hidden className="size-4" />Delete Competency user</Button>}
+        <Button size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>{cur ? 'Save' : wasDeleted ? 'Add back to Competency' : 'Add to Competency'}</Button>
+        {cur && isAdmin && !deleting && <Button size="sm" variant="ghost" onClick={() => setDeleting(true)}><Trash2 aria-hidden className="size-4" />Delete from Competency</Button>}
       </div>
-      {cur && isAdmin && deleting && <DeleteCompetencyUser username={username} name={name} onCancel={() => setDeleting(false)} onDeleted={() => { setDeleting(false); done(`${name} is no longer a Competency user`); }} />}
+      {cur && isAdmin && deleting && <DeleteCompetencyUser username={username} name={name} onCancel={() => setDeleting(false)} onDeleted={() => { setDeleting(false); done(`${name} is out of Competency and Career Development`); }} />}
     </div>
   );
 }
 
-/** Delete a Competency user: admins only, confirmed with their own WIREGUARD password. Their Competency records stay. */
+/** Delete someone from Competency: admins only, confirmed with their own WIREGUARD password. Their Competency records stay. */
 function DeleteCompetencyUser({ username, name, onCancel, onDeleted }: { username: string; name: string; onCancel: () => void; onDeleted: () => void }) {
   const qc = useQueryClient();
   const [password, setPassword] = useState('');
@@ -1222,7 +1234,7 @@ function DeleteCompetencyUser({ username, name, onCancel, onDeleted }: { usernam
   return (
     <form onSubmit={submit} className="mt-3 flex flex-col gap-2 rounded-md border border-danger/40 bg-danger-subtle/40 p-3 text-sm" aria-label={`Delete ${name} from Competency`}>
       <p className="font-semibold">Delete {name} from Competency?</p>
-      <p className="text-text-muted">Their Competency role and profile are removed. Their records in the Competency register stay, and so does their SLK Ops account.</p>
+      <p className="text-text-muted">Their Competency details go and they leave Competency and Career Development until someone adds them back. Their records in the Competency register stay, and so does their SLK Ops account.</p>
       <Field id={pid} label="Your WIREGUARD password" hint="To confirm it is you">
         <input id={pid} type="password" autoComplete="current-password" className={`${inputClass} max-w-xs`} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
       </Field>
@@ -1235,43 +1247,129 @@ function DeleteCompetencyUser({ username, name, onCancel, onDeleted }: { usernam
   );
 }
 
-/** Users & Roles › Competency users: everyone set up for the Competency system, and adding someone. */
+interface AdoptReply {
+  fills: { username: string; name: string; fields: string[] }[];
+  gradeFromStep: { username: string; name: string; grade: number; step: string }[];
+  differs: { username: string; name: string; grade: number; step: string; registerStep: string }[];
+  applied: boolean;
+}
+
+/** Once (6z.75): bring the details typed into the Competency register into Users & Roles, after a preview. Admins only. */
+function AdoptRegister() {
+  const qc = useQueryClient();
+  const [plan, setPlan] = useState<AdoptReply | null>(null);
+  const run = useMutation({
+    mutationFn: (apply: boolean) => api<AdoptReply>('/competency/users/adopt', { method: 'POST', json: { apply } }),
+    onSuccess: (r) => { setPlan(r); if (r.applied) qc.invalidateQueries({ queryKey: ['competency-users'] }); },
+  });
+  const names = (xs: { name: string }[]) => xs.map((x) => x.name).join(', ');
+  return (
+    <div className="mb-4 rounded-md border border-warning/50 bg-warning-subtle/40 p-3 text-sm" role="region" aria-label="Bring in details from the Competency register">
+      <p className="font-semibold">First, bring in the details kept in the Competency register</p>
+      <p className="mt-1 text-text-muted">Until this is done, the Competency register keeps its own grades, positions, steps and dates where these are blank here. This fills in only the blanks here from the register; nothing set here changes, and Competency roles are not copied. Afterwards this tab is the only place to change them.</p>
+      {run.isError && <div className="mt-2"><Banner tone="danger">{run.error.message}</Banner></div>}
+      {!plan && <div className="mt-2"><Button size="sm" loading={run.isPending} onClick={() => run.mutate(false)}>Show what would change</Button></div>}
+      {plan && !plan.applied && (
+        <div className="mt-2 flex flex-col gap-1.5">
+          <p><b>{plan.fills.length}</b> {plan.fills.length === 1 ? 'person gets' : 'people get'} details filled in{plan.fills.length ? `: ${plan.fills.slice(0, 12).map((f) => `${f.name} (${f.fields.join(', ')})`).join('; ')}${plan.fills.length > 12 ? `; and ${plan.fills.length - 12} more` : ''}` : ''}.</p>
+          {plan.gradeFromStep.length > 0 && <p><b>{plan.gradeFromStep.length}</b> with a CDP step but no grade get the grade that step stands for: {plan.gradeFromStep.map((g) => `${g.name} G${g.grade}`).join(', ')}.</p>}
+          {plan.differs.length > 0 && <p className="text-warning"><b>{plan.differs.length}</b> have a grade that sets a different CDP step from the one in the register (the grade wins): {names(plan.differs)}. Check their grade after this.</p>}
+          <div className="mt-1 flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" loading={run.isPending} onClick={() => run.mutate(true)}>Bring them in</Button>
+            <Button size="sm" variant="ghost" onClick={() => setPlan(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {plan?.applied && <div className="mt-2"><Banner tone="success">{plan.fills.length} filled in. Users &amp; Roles now keeps these details for Competency and Career Development.</Banner></div>}
+    </div>
+  );
+}
+
+interface UnlinkedReply { unlinked: { id: string; name: string; position: string; grade: number | null; status: string; leftOut: boolean; crew: { country: string; active: number } | null; records: number }[] }
+
+/** Register entries with no SLK Ops user: listed for the admin to review; nothing here changes them. */
+function UnlinkedRegister() {
+  const [show, setShow] = useState(false);
+  const q = useQuery({ queryKey: ['competency-unlinked'], queryFn: () => api<UnlinkedReply>('/competency/users/unlinked'), enabled: show });
+  return (
+    <div className="mt-6 border-t border-border pt-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold">In the Competency register but not in SLK Ops</h3>
+        <Button size="sm" variant="ghost" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</Button>
+      </div>
+      <p className="mt-1 max-w-3xl text-xs text-text-subtle">Entries that match no SLK Ops user. Most are crew from the SLK crew list (WIREGUARD) who have no SLK Ops login; others were typed in or imported from the CDP Progress Tracker. They are no longer kept up to date, and their records stay. If one is a SLK Ops user under another ID, open them under Users and put this ID in their Employee record.</p>
+      {show && q.isPending && <Skeleton className="mt-2 h-20" />}
+      {show && q.isError && <div className="mt-2"><Banner tone="danger">{q.error.message}</Banner></div>}
+      {show && q.data && (q.data.unlinked.length === 0 ? <p className="mt-2 text-sm text-text-muted">None: every register entry matches someone here.</p> : (
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full min-w-[36rem] text-sm">
+            <thead><tr className="label-caps text-left text-text-muted">{['Employee ID', 'Name', 'Position', 'Grade', 'Status', 'Source', 'Records'].map((h) => <th key={h} scope="col" className="py-1 pr-3">{h}</th>)}</tr></thead>
+            <tbody>
+              {q.data.unlinked.map((e) => (
+                <tr key={e.id} className="border-t border-border">
+                  <td className="py-1.5 pr-3 font-mono text-xs">{e.id}</td>
+                  <td className="py-1.5 pr-3">{e.name}{e.leftOut && <span className="ml-1 text-xs text-text-subtle">(deleted from Competency)</span>}</td>
+                  <td className="py-1.5 pr-3">{e.position || '—'}</td>
+                  <td className="py-1.5 pr-3">{e.grade ? `G${e.grade}` : '—'}</td>
+                  <td className="py-1.5 pr-3">{e.status || '—'}</td>
+                  <td className="py-1.5 pr-3 text-xs">{e.crew ? <>Crew list, {e.crew.country}{e.crew.active ? '' : ', inactive'}, no login</> : 'Register only'}</td>
+                  <td className="py-1.5 pr-3 font-mono">{e.records}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Users & Roles › Competency & CDP: everyone in Competency and Career Development, one list. */
 function CompetencyUsers() {
   const q = useCompetencyUsers();
-  const users = useQuery({ queryKey: ['admin-users'], queryFn: () => api<UserRow[]>('/admin/users') });
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState('');
   const isAdmin = useMe().data?.role === 'admin';
   const [deleting, setDeleting] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [find, setFind] = useState('');
   if (q.isPending) return <Skeleton className="h-64" />;
   if (q.isError) return <Banner tone="danger">{q.error.message}</Banner>;
-  const listed = new Set(q.data.profiles.map((p) => p.username.toLowerCase()));
-  const candidates = (users.data ?? []).filter((u) => u.active && !listed.has(u.username.toLowerCase()));
-  const pick = candidates.find((u) => u.username === adding);
+  const pick = q.data.leftOut.find((u) => u.username === adding);
+  const nameOf = (u: string) => q.data.profiles.find((p) => p.username === u)?.name ?? u;
+  const needle = find.trim().toLowerCase();
+  const shown = needle ? q.data.profiles.filter((p) => `${p.name} ${p.username} ${p.position ?? ''}`.toLowerCase().includes(needle)) : q.data.profiles;
+  const withPath = q.data.profiles.filter((p) => p.step && p.step !== CDP_STEPS[4]).length;
   return (
     <Card>
-      <p className="mb-3 max-w-3xl text-sm text-text-muted">Who uses the Competency system and as what. Each is a SLK Ops user: their SLK Ops role opens the app, their Competency role here decides what they can do in Competency (the roles themselves are defined in Competency › Administration › Users &amp; Roles). Changes reach Competency the next time it opens.</p>
-      <div className="mb-4 flex flex-wrap items-end gap-2">
-        <Field id="comp-add" label="Add a person">
-          <SearchSelect id="comp-add" className="w-72" value={adding} onChange={setAdding} searchPlaceholder="Search people…" placeholder="Pick a SLK Ops user"
-            options={candidates.map((u) => ({ value: u.username, label: u.full_name, hint: u.username }))} />
+      <p className="mb-3 max-w-3xl text-sm text-text-muted">Everyone in Competency and Career Development: every active SLK Ops user, unless an admin deleted them from Competency. Their SLK Ops role opens the app; their Competency role here decides what they can do in Competency. The grade sets the CDP path: G6 Step 1, G7 Step 2, G8 Step 3, G9 Step 4, G10 and above Management Development. Changes reach Competency the next time it opens.</p>
+      {isAdmin && !q.data.adopted && <AdoptRegister />}
+      <div className="mb-3 flex flex-wrap items-end gap-3">
+        <Field id="comp-find" label="Find">
+          <input id="comp-find" className={`${inputClass} w-64`} value={find} placeholder="Name, ID or position" onChange={(e) => setFind(e.target.value)} />
         </Field>
+        {q.data.leftOut.length > 0 && (
+          <Field id="comp-add" label="Add back someone deleted">
+            <SearchSelect id="comp-add" className="w-72" value={adding} onChange={setAdding} searchPlaceholder="Search people…" placeholder={`${q.data.leftOut.length} left out`}
+              options={q.data.leftOut.map((u) => ({ value: u.username, label: u.name, hint: u.username }))} />
+          </Field>
+        )}
+        <p className="pb-2 text-xs text-text-subtle"><b className="font-mono">{q.data.profiles.length}</b> people · <b className="font-mono">{withPath}</b> on a CDP step</p>
       </div>
-      <CompetencyExcel profiles={q.data.profiles} users={users.data ?? []} />
-      {pick && <PersonCompetency username={pick.username} name={pick.full_name} onSaved={() => setAdding('')} />}
-      {!q.data.profiles.length ? <EmptyState title="No Competency users yet">Add the first person above, or open someone under Users and fill in their Competency section.</EmptyState> : (
+      <CompetencyExcel profiles={q.data.profiles} />
+      {pick && <PersonCompetency username={pick.username} name={pick.name} onSaved={() => setAdding('')} />}
+      {!shown.length ? <EmptyState title={needle ? 'Nobody matches' : 'Nobody in Competency yet'}>{needle ? 'Try another name or ID.' : 'Active users appear here on their own.'}</EmptyState> : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[42rem] text-sm">
-            <thead><tr className="label-caps text-left text-text-muted">{['Name', 'Competency role', 'Position', 'Grade', 'Employee record', 'Status', ''].map((h) => <th key={h} scope="col" className="py-1 pr-3">{h}</th>)}</tr></thead>
+          <table className="w-full min-w-[44rem] text-sm">
+            <thead><tr className="label-caps text-left text-text-muted">{['Name', 'Competency role', 'Position', 'Grade', 'CDP path', 'Status', ''].map((h) => <th key={h} scope="col" className="py-1 pr-3">{h}</th>)}</tr></thead>
             <tbody>
-              {q.data.profiles.map((p) => (
+              {shown.map((p) => (
                 <tr key={p.username} className="border-t border-border align-top">
-                  <td className="py-2 pr-3"><span className="font-semibold">{p.name}</span> <span className="font-mono text-xs text-text-subtle">{p.username}</span>{!p.active && <span className="ml-1 text-xs text-warning">SLK Ops access off</span>}</td>
+                  <td className="py-2 pr-3"><span className="font-semibold">{p.name}</span> <span className="font-mono text-xs text-text-subtle">{p.employee_id || p.username}</span>{!p.active && <span className="ml-1 text-xs text-warning">SLK Ops access off</span>}</td>
                   <td className="py-2 pr-3">{p.role}{p.can_edit ? '' : <span className="ml-1 text-xs text-text-subtle">(reads)</span>}</td>
                   <td className="py-2 pr-3">{p.position ?? '—'}</td>
                   <td className="py-2 pr-3">{p.grade ? `G${p.grade}` : '—'}</td>
-                  <td className="py-2 pr-3 font-mono text-xs">{p.employee_id || p.username}</td>
+                  <td className="py-2 pr-3">{p.step ? p.step.replace(/ \(.*\)$/, '') : <span className="text-text-subtle">None</span>}</td>
                   <td className="py-2 pr-3">{p.status}</td>
                   <td className="whitespace-nowrap py-2 text-right">
                     <Button size="sm" variant="ghost" onClick={() => { setDeleting(null); setOpen(open === p.username ? null : p.username); }}>{open === p.username ? 'Close' : 'Edit'}</Button>
@@ -1281,29 +1379,27 @@ function CompetencyUsers() {
               ))}
             </tbody>
           </table>
-          {deleting && <DeleteCompetencyUser key={deleting} username={deleting} name={q.data.profiles.find((p) => p.username === deleting)?.name ?? deleting} onCancel={() => setDeleting(null)}
-            onDeleted={() => { setNotice(`${q.data.profiles.find((p) => p.username === deleting)?.name ?? deleting} is no longer a Competency user`); setDeleting(null); }} />}
+          {deleting && <DeleteCompetencyUser key={deleting} username={deleting} name={nameOf(deleting)} onCancel={() => setDeleting(null)}
+            onDeleted={() => { setNotice(`${nameOf(deleting)} is out of Competency and Career Development`); setDeleting(null); }} />}
           {notice && <div className="mt-3"><Banner tone="success">{notice}</Banner></div>}
-          {open && <div className="mt-3"><PersonCompetency username={open} name={q.data.profiles.find((p) => p.username === open)?.name ?? open} /></div>}
+          {open && <div className="mt-3"><PersonCompetency username={open} name={nameOf(open)} /></div>}
         </div>
       )}
+      {isAdmin && <UnlinkedRegister />}
     </Card>
   );
 }
 
-/** Download and upload the Competency users as Excel (6z.36). Employee ID is the key: nobody is added twice. */
-function CompetencyExcel({ profiles, users }: { profiles: CompetencyRow[]; users: UserRow[] }) {
+/** Download and upload the Competency details as Excel (6z.36). Employee ID is the key: nobody is added twice. */
+function CompetencyExcel({ profiles }: { profiles: CompetencyRow[] }) {
   const qc = useQueryClient();
   const [plan, setPlan] = useState<(ImportReply & { rows: SheetProfileRow[]; file: string }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const download = () => {
-    const set = new Set(profiles.map((p) => p.username.toLowerCase()));
-    // the people set up first, then every other active SLK Ops user with the Competency columns left blank to fill in
-    const rows: Cell[][] = [
-      ...profiles.map((p) => [p.username, p.name, p.role, p.employee_id ?? '', p.position ?? '', p.grade ?? '', p.segment, p.location ?? '', p.hire_date ?? '', p.mentor ?? '', p.status]),
-      ...users.filter((u) => u.active && !set.has(u.username.toLowerCase())).map((u) => [u.username, u.full_name, '', '', '', '', 'SLK', '', '', '', 'Active']),
-    ];
+    // everyone in Competency; the CDP path column is for reading (the grade sets it)
+    const rows: Cell[][] = profiles.map((p) => [p.username, p.name, p.role, p.employee_id ?? '', p.position ?? '', p.grade ?? '', p.step, p.step_start ?? '', p.segment, p.location ?? '',
+      p.hire_date ?? '', p.mentor ?? '', p.status, p.notes ?? '']);
     saveFile(`competency-users-${new Date().toISOString().slice(0, 10)}.xlsx`, workbook('Competency users', [...COMPETENCY_SHEET_HEADER], rows, COMPETENCY_SHEET_WIDTHS),
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   };
@@ -1337,7 +1433,7 @@ function CompetencyExcel({ profiles, users }: { profiles: CompetencyRow[]; users
           <FileUp aria-hidden className="size-4" />{busy && !plan ? 'Reading…' : 'Upload Excel'}
           <input type="file" accept=".xlsx" className="sr-only" disabled={busy} onChange={(e) => { read(e.target.files?.[0]); e.target.value = ''; }} />
         </label>
-        <p className="min-w-0 flex-1 basis-64 text-xs text-text-subtle">The download lists the people set up, then everyone else in SLK Ops with the Competency columns blank. Fill in or change rows and upload it: Employee ID (the SLK Ops username) is the key, so someone already set up is updated, never added twice.</p>
+        <p className="min-w-0 flex-1 basis-64 text-xs text-text-subtle">The download lists everyone in Competency. Change rows and upload it: Employee ID (the SLK Ops username) is the key, so nobody is added twice. The CDP path column is for reading only: the grade sets it.</p>
       </div>
       {msg && <div className="mt-2"><Banner tone={msg.tone}>{msg.text}</Banner></div>}
       {plan && (

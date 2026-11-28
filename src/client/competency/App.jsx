@@ -863,7 +863,7 @@ function cdpEmployeeStatus(state, d, empId) {
   const allRequiredMet = arr => arr.filter(x => x.required !== false).every(x => x.met);
   const ready = allRequiredMet(certs) && allRequiredMet(competency) && inHouse.every(x => x.met) && promotion.every(x => x.met);
 
-  return { progress, step, monthsIn, certs, competency, inHouse, promotion, ready };
+  return { emp, progress, step, monthsIn, certs, competency, inHouse, promotion, ready };
 }
 
 
@@ -1017,7 +1017,7 @@ const normalizeServiceName = s => {
 
 export const _constants = { TRAIN, CERTS, CORE, ADV };
 /* for the SLK Ops tests (6z.34) */
-export const _slk = { slkSeedState: s => slkSeedState(s), syncSlkPeople: (s, p) => syncSlkPeople(s, p), SERVICE_SRC, CATALOG_SRC, L };
+export const _slk = { slkSeedState: s => slkSeedState(s), syncSlkPeople: (s, p, a) => syncSlkPeople(s, p, a), SERVICE_SRC, CATALOG_SRC, L };
 
 /* ---------------- seed data (mirrors the workbook worked examples) ---------------- */
 const SEED = {
@@ -1106,8 +1106,12 @@ function slkSeedState(seed) {
 
 /* SLK Ops Users & Roles (6z.35) is where Competency users are set: their role here, the employee record they are
    linked to, position, grade, segment, location, hire date, mentor and status. On load those win over the register;
-   someone set up there with no record yet gets one. Returns the same object when nothing changed (no save). */
-function syncSlkPeople(s, people) {
+   someone set up there with no record yet gets one. Returns the same object when nothing changed (no save).
+   6z.75: every active SLK Ops user is a Competency user and the grade sets the CDP step. Once the register's own
+   details were brought into Users & Roles (adopted), Users & Roles owns every one of these fields, blanks too, and the
+   register only shows them; before that, a blank in Users & Roles keeps what the register has. */
+const SLK_FIELDS = [["name","name"],["email","email"],["country","country"],["position","position"],["segment","segment"],["location","location"],["hire_date","hire"],["step","step"],["step_start","stepStart"],["mentor","mentor"],["status","status"],["notes","notes"]];
+function syncSlkPeople(s, people, adopted) {
   let changed = false;
   const emps = [...(s.employees || [])];
   for (const p of people || []) {
@@ -1115,17 +1119,22 @@ function syncSlkPeople(s, people) {
     if (!id) continue;
     const patch = { role: p.role };
     if (p.grade !== null && p.grade !== undefined && p.grade !== "") patch.grade = Number(p.grade);
-    for (const [from, to] of [["position","position"],["segment","segment"],["location","location"],["hire_date","hire"],["mentor","mentor"],["status","status"],["email","email"]]) if (p[from]) patch[to] = p[from];
+    else if (adopted) patch.grade = "";
+    for (const [from, to] of SLK_FIELDS) {
+      if (p[from] === undefined) continue;
+      if (p[from]) patch[to] = p[from];
+      else if (adopted && to !== "name") patch[to] = "";
+    }
     const i = emps.findIndex(e => e.id === id);
     if (i < 0) {
       const position = patch.position || "Trainee";
       emps.push({ id, name: p.name || id, country: p.country || "", location: "", position, grade: "", segment: "SLK", hire: "",
-        stepStart: "", mentor: "", status: "Active", notes: "Added from SLK Ops Users & Roles", email: "", ...patch, step: CDP_STEP_MAP[position] || "" });
+        stepStart: "", mentor: "", status: "Active", notes: "", email: "", ...patch, step: patch.step || "" });
       changed = true;
       continue;
     }
     const cur = emps[i];
-    if (Object.keys(patch).some(k => cur[k] !== patch[k])) { emps[i] = { ...cur, ...patch }; changed = true; }
+    if (Object.keys(patch).some(k => (cur[k] ?? "") !== patch[k])) { emps[i] = { ...cur, ...patch }; changed = true; }
   }
   return changed ? { ...s, employees: emps } : s;
 }
@@ -1928,7 +1937,7 @@ function Dashboard({ state: rawState, d: rawD }) {
   </>;
 }
 
-function ImportCDPTracker({ state, set }) {
+function ImportCDPTracker({ state, set, cdpOnly }) {
   const [preview, setPreview] = useState(null); // { rows, adds, updates, skipped, totalRows }
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -1959,6 +1968,7 @@ function ImportCDPTracker({ state, set }) {
       const byId = new Map(s.employees.map(e => [e.id, e]));
       preview.rows.forEach(r => {
         const cur = byId.get(r.id);
+        if (cdpOnly) { if (cur) byId.set(r.id, { ...cur, cdp: r.cdp }); return; }
         if (cur) {
           // Update: refresh source-driven fields; keep locally-managed ones (mentor, location, status, notes, password) untouched.
           // Role IS touched — reset to Viewer on every import, new or existing row, per the least-privilege default.
@@ -1969,7 +1979,7 @@ function ImportCDPTracker({ state, set }) {
       });
       return { ...s, employees: Array.from(byId.values()) };
     });
-    setMsg(`Imported: ${preview.adds} added, ${preview.updates} updated from "${preview.fileName}".`);
+    setMsg(cdpOnly ? `CDP Tracker columns updated for ${preview.updates} people from "${preview.fileName}".` : `Imported: ${preview.adds} added, ${preview.updates} updated from "${preview.fileName}".`);
     setPreview(null);
   };
 
@@ -1984,10 +1994,12 @@ function ImportCDPTracker({ state, set }) {
           {preview.totalRows} rows in file · {preview.rows.length} match a target position (Trainee Operator, Assistant Operator, Slickline Operator, Slickline Supervisor) · {preview.skipped > 0 ? `${preview.skipped} skipped (missing employee code)` : "none skipped"}.
         </p>
         <div style={{ display:"flex", gap:14, margin:"10px 0" }}>
-          <KPI label="Will add" value={preview.adds} tone={C.s3} />
+          {!cdpOnly && <KPI label="Will add" value={preview.adds} tone={C.s3} />}
           <KPI label="Will update" value={preview.updates} tone={C.sBlue} />
         </div>
-        <p style={{ fontSize:12, color:C.dim, lineHeight:1.5 }}>Updating an existing employee ID refreshes name, country, position, grade, hire date, CDP step and step-start date, plus the full CDP tracker detail panel — Mentor, Location, Status and Notes are left exactly as you have them.</p>
+        <p style={{ fontSize:12, color:C.dim, lineHeight:1.5 }}>{cdpOnly
+          ? `Only the CDP Tracker columns are updated, for people already in the register${preview.adds ? ` (${preview.adds} not in the register are left out)` : ""}. Name, position, grade, CDP step and the other details come from SLK Ops Users & Roles.`
+          : "Updating an existing employee ID refreshes name, country, position, grade, hire date, CDP step and step-start date, plus the full CDP tracker detail panel — Mentor, Location, Status and Notes are left exactly as you have them."}</p>
         <div style={{ display:"flex", gap:8, marginTop:12 }}>
           <Btn need="approve" onClick={commit}>Confirm import</Btn>
           <Btn tone="ghost" need="free" onClick={() => setPreview(null)}>Cancel</Btn>
@@ -2124,7 +2136,40 @@ function ImportJobDetails({ state, set }) {
   </span>;
 }
 
+/* Inside SLK Ops (6z.75) the register follows Users & Roles: every active user, their details and the CDP step
+   their grade sets. It is shown here, not edited; only the CDP Progress Tracker columns can still be imported. */
+function RegisterFromSlk({ state, set, linkedIds }) {
+  const emps = state.employees.filter(e => e.id);
+  const linked = emps.filter(e => linkedIds.has(String(e.id).toLowerCase()));
+  const others = emps.filter(e => !linkedIds.has(String(e.id).toLowerCase()));
+  const cell = v => v === "" || v === null || v === undefined ? <span style={{ color:C.dim }}>—</span> : v;
+  const row = (e, inSlk) => <tr key={e.id}>
+    <td style={{ ...ui.td, fontFamily:"'IBM Plex Mono', monospace", fontSize:12.5, whiteSpace:"nowrap" }}>{e.id}</td>
+    <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{e.name}{!inSlk && <span style={{ marginLeft:6, fontSize:11, color:C.amber || C.dim }}>not in SLK Ops</span>}</td>
+    <td style={ui.td}>{cell(e.country)}</td><td style={ui.td}>{cell(e.location)}</td>
+    <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{cell(e.position)}</td><td style={ui.td}>{e.grade ? `G${e.grade}` : cell("")}</td>
+    <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{cell(e.step)}</td><td style={{ ...ui.td, whiteSpace:"nowrap" }}>{e.stepStart ? fmtD(e.stepStart) : cell("")}</td>
+    <td style={ui.td}>{cell(e.mentor)}</td><td style={ui.td}>{cell(e.status)}</td><td style={ui.td}>{cell(e.role)}</td>
+    <td style={{ ...ui.td, minWidth:160 }}>{cell(e.notes)}</td>
+  </tr>;
+  const head = <thead><tr>{["Employee ID","Name","Country","Location","Position","Grade","CDP step","Step start","Mentor","Status","Role","Notes"].map(h => <th key={h} style={ui.th}>{h}</th>)}</tr></thead>;
+  return <>
+    <Section title="Employee register" sub="Kept in SLK Operations Hub › Administration › Users & Roles (Users, and the Competency & CDP tab). Every active SLK Ops user is here. Their grade sets the CDP step: G6 Step 1, G7 Step 2, G8 Step 3, G9 Step 4, G10 and above Management Development. Change people there; this list follows the next time Competency opens."
+      actions={<ImportCDPTracker state={state} set={set} cdpOnly />}>
+      <Scroll><table className="nesr-table" style={{ borderCollapse:"separate", borderSpacing:0, width:"100%", minWidth:1400 }}>
+        {head}<tbody>{linked.map(e => row(e, true))}
+        {linked.length === 0 && <tr><td style={ui.td} colSpan={12}>Nobody yet. People appear here from SLK Ops Users & Roles.</td></tr>}</tbody>
+      </table></Scroll>
+    </Section>
+    {others.length > 0 && <Section title={`In the register but not in SLK Ops (${others.length})`} sub="These entries have no SLK Ops user, so they are not kept up to date. Their records stay. An admin reviews them in SLK Ops › Users & Roles › Competency & CDP.">
+      <Scroll><table className="nesr-table" style={{ borderCollapse:"separate", borderSpacing:0, width:"100%", minWidth:1400 }}>{head}<tbody>{others.map(e => row(e, false))}</tbody></table></Scroll>
+    </Section>}
+  </>;
+}
+
 function Employees({ state, set }) {
+  const { hostManaged, linkedIds } = usePerm();
+  if (hostManaged) return <RegisterFromSlk state={state} set={set} linkedIds={linkedIds || new Set()} />;
   const u = upd(set, "employees");
   const uCdp = (i, f, v) => set(s => ({ ...s, employees: s.employees.map((e, j) => j === i ? { ...e, cdp: { ...(e.cdp || {}), [f]: v } } : e) }));
   return <Section title="Employee register" sub="Master list — every module looks employees up by Employee ID. The first block is the working data every tab reads (position/grade/step use fixed dropdown values). ROLE assigns the person's system access level (Administration → Users & Roles defines what each role can do and which tabs it sees) — import from the CDP Tracker sets this automatically from position for every row it touches, new or existing; edit it here any time to override. The CDP TRACKER block mirrors every column from the CDP Progress Tracker export by its original name — scroll right to see it all."
@@ -3880,14 +3925,31 @@ function MatrixView({ state, d, recalc }) {
    the other outright. */
 function CdpProgressSection({ state, set, d }) {
   const [openId, setOpenId] = useState(null);
-  const progress = state.cdpProgress || [];
+  const { hostManaged, linkedIds } = usePerm();
+  const tracked = state.cdpProgress || [];
+  /* 6z.75: the grade sets the CDP step, so every active employee on Steps 1-4 is listed without tracking them by hand
+     (inside SLK Ops, only people linked to a SLK Ops user). Their row is saved the first time something is entered. */
+  const onPath = new Set(L.step.slice(0, 4));
+  const trackedIds = new Set(tracked.map(r => r.empId).filter(Boolean));
+  const auto = state.employees
+    .filter(e => e.id && e.status === "Active" && onPath.has(e.step) && !trackedIds.has(e.id) && (!hostManaged || !linkedIds || linkedIds.has(String(e.id).toLowerCase())))
+    .map(e => ({ empId: e.id, values:{}, inHouseDone:{}, auto: true }));
+  const progress = [...tracked, ...auto];
+  const withRow = (i, fn) => set(s => {
+    const arr = [...(s.cdpProgress || [])];
+    const row = progress[i];
+    let j = row?.auto ? arr.findIndex(r => r.empId === row.empId) : i;
+    if (j < 0) { arr.push({ empId: row.empId, values:{}, inHouseDone:{} }); j = arr.length - 1; }
+    arr[j] = fn(arr[j]);
+    return { ...s, cdpProgress: arr };
+  });
   const addRow = () => set(s => ({ ...s, cdpProgress: [...(s.cdpProgress || []), { empId:"", values:{}, inHouseDone:{} }] }));
-  const patchRow = (i, patch) => set(s => { const arr = [...(s.cdpProgress || [])]; arr[i] = { ...arr[i], ...patch }; return { ...s, cdpProgress: arr }; });
-  const setValue = (i, key, v) => set(s => { const arr = [...(s.cdpProgress || [])]; arr[i] = { ...arr[i], values: { ...arr[i].values, [key]: v } }; return { ...s, cdpProgress: arr }; });
-  const toggleInHouse = (i, name) => set(s => { const arr = [...(s.cdpProgress || [])]; const cur = arr[i].inHouseDone || {}; arr[i] = { ...arr[i], inHouseDone: { ...cur, [name]: !cur[name] } }; return { ...s, cdpProgress: arr }; });
+  const patchRow = (i, patch) => withRow(i, r => ({ ...r, ...patch }));
+  const setValue = (i, key, v) => withRow(i, r => ({ ...r, values: { ...(r.values || {}), [key]: v } }));
+  const toggleInHouse = (i, name) => withRow(i, r => { const cur = r.inHouseDone || {}; return { ...r, inHouseDone: { ...cur, [name]: !cur[name] } }; });
   const delRow = i => set(s => ({ ...s, cdpProgress: (s.cdpProgress || []).filter((_, j) => j !== i) }));
 
-  return <Section title="CDP progress — booklet-based (new)" sub="Step and step-start date come from the employee's own record (Administration → Employees) — one source of truth, not a separate choice made here. Certifications and service competency read live records for every linked requirement. In-house training modules and the promotion-gate counts (HSE meetings, appraisal, project, etc.) have no equivalent engine yet, so those stay manually entered."
+  return <Section title="CDP progress — booklet-based (new)" sub="Everyone active on Steps 1 to 4 is listed. Step and step-start date come from the employee's own record: inside SLK Operations Hub the grade in Users &amp; Roles sets the step (G6 Step 1 to G9 Step 4). Certifications and service competency read live records for every linked requirement. In-house training modules and the promotion-gate counts (HSE meetings, appraisal, project, etc.) have no equivalent engine yet, so those stay manually entered."
     actions={<Btn small need="approve" onClick={addRow}>+ Track employee</Btn>}>
     <Scroll><T minW={980} heads={["Employee","Name","Step","Step start","Months in","Status",""]}>
       {progress.map((row, i) => {
@@ -3895,7 +3957,7 @@ function CdpProgressSection({ state, set, d }) {
         const isOpen = openId === i;
         return <React.Fragment key={i}>
           <tr>
-            <td style={ui.td}><Sel value={row.empId} onChange={v => patchRow(i, { empId: v })} opts={state.employees.map(e => e.id).filter(Boolean)} w={110} /></td>
+            <td style={ui.td}>{row.auto ? <span style={{ fontFamily:"'IBM Plex Mono', monospace", fontSize:12.5 }}>{row.empId}</span> : <Sel value={row.empId} onChange={v => patchRow(i, { empId: v })} opts={state.employees.map(e => e.id).filter(Boolean)} w={110} />}</td>
             <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{status?.emp?.name || "—"}</td>
             <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12.5 }}>{status?.step ? `${status.step.stepLabel} — ${status.step.name}` : row.empId ? <span style={{ color:C.amber }}>No matching CDP step ({status?.emp?.step || "step not set"})</span> : "—"}</td>
             <td style={{ ...ui.td, whiteSpace:"nowrap", fontFamily:"'IBM Plex Mono', monospace", fontSize:12.5 }}>{status?.emp?.stepStart ? fmtD(status.emp.stepStart) : "—"}</td>
@@ -3903,7 +3965,7 @@ function CdpProgressSection({ state, set, d }) {
             <td style={ui.td}>{row.empId && status && <span style={{ padding:"4px 9px", borderRadius:4, fontWeight:700, fontSize:12, background: status.ready ? C.s3 : C.panel, color: status.ready ? "#fff" : C.dim, fontFamily:"'Barlow Condensed', sans-serif", letterSpacing:"0.06em", textTransform:"uppercase" }}>{status.ready ? "Ready for promotion" : "In progress"}</span>}</td>
             <td style={ui.td}>
               <Btn small tone="ghost" onClick={() => setOpenId(isOpen ? null : i)}>{isOpen ? "Hide" : "Details"}</Btn>
-              <RowDel onClick={() => delRow(i)} />
+              {!row.auto && <RowDel onClick={() => delRow(i)} />}
             </td>
           </tr>
           {isOpen && row.empId && status && status.step && <tr>
@@ -6919,12 +6981,14 @@ export default function App({ host } = {}) {
   const set = fn => setStateRaw(s => (typeof fn === "function" ? fn(s) : fn));
   const peopleRef = useRef(host?.people || []);
   peopleRef.current = host?.people || [];
+  const adoptedRef = useRef(!!host?.peopleAdopted);
+  adoptedRef.current = !!host?.peopleAdopted;
 
   const applyRemote = payload => {
     const p = JSON.parse(payload);
     const { meta: m, ...data } = p;
     // the people from SLK Ops Users & Roles win over the saved register every time data is loaded (6z.35)
-    setStateRaw(syncSlkPeople(normalizeReq({ ...JSON.parse(JSON.stringify(EMPTY)), ...data }), peopleRef.current));
+    setStateRaw(syncSlkPeople(normalizeReq({ ...JSON.parse(JSON.stringify(EMPTY)), ...data }), peopleRef.current, adoptedRef.current));
     const rev = m?.rev || 0;
     loadedRev.current = rev;
     setMeta({ rev, updatedBy: m?.updatedBy || "", updatedAt: m?.updatedAt || "" });
@@ -6944,8 +7008,8 @@ export default function App({ host } = {}) {
   }, []);
 
   // again whenever the people from SLK Ops change (a profile saved in Users & Roles while Competency is open)
-  const peopleKey = JSON.stringify(host?.people || []);
-  useEffect(() => { if (loaded && host?.people?.length) set(s => syncSlkPeople(s, host.people)); }, [loaded, peopleKey]);
+  const peopleKey = JSON.stringify(host?.people || []) + (host?.peopleAdopted ? "|adopted" : "");
+  useEffect(() => { if (loaded && host?.people?.length) set(s => syncSlkPeople(s, host.people, !!host.peopleAdopted)); }, [loaded, peopleKey]);
 
   const saveRoster = async next => {
     setRoster(next);
@@ -6990,7 +7054,8 @@ export default function App({ host } = {}) {
   const visibleTabs = career
     ? allowedSubTabs(roleDef, "CDP", FULL_CDP_SUBS)
     : ALL_TABS.filter(t => (roleDef.tabs || ALL_TABS).includes(t) && !(host && t === "CDP"));
-  const perm = { role, can, roster, user, tabs: visibleTabs, hostManaged: !!host,
+  const linkedIds = useMemo(() => new Set((host?.people || []).map(p => String(p.employee_id || p.username).toLowerCase())), [peopleKey]);
+  const perm = { role, can, roster, user, tabs: visibleTabs, hostManaged: !!host, linkedIds,
     setRole: (n, r) => saveRoster({ ...roster, [n]: r }),
     removeUser: n => { const next = { ...roster }; delete next[n]; saveRoster(next); } };
   useEffect(() => { if (visibleTabs.length && !visibleTabs.includes(tab)) setTab(visibleTabs[0]); }, [visibleTabs.join("|")]);
@@ -7378,6 +7443,6 @@ export default function App({ host } = {}) {
 /* 6z.54: what Operations → Job Risk Profile reads (the Risk Tool and Crew Check moved out of Competency) */
 export const _risk = {
   STORE_KEY, EMPTY, LEVEL_LABEL, L, ZONES, ZONE_PL, IMPACT_ROWS, HP_RATES, HP_ZONES, HP_FACTORS, HP_AUTO_COMPLEX, HP_AUTO_SQ,
-  normalizeReq: s => normalizeReq(s), slkSeedState: s => slkSeedState(s), syncSlkPeople: (s, p) => syncSlkPeople(s, p),
+  normalizeReq: s => normalizeReq(s), slkSeedState: s => slkSeedState(s), syncSlkPeople: (s, p, a) => syncSlkPeople(s, p, a),
   deriveState: s => deriveState(s), certsForRole: (s, r) => certsForRole(s, r), computeCertStatus: (s, e, c) => computeCertStatus(s, e, c), certStatusCode: st => certStatusCode(st),
 };

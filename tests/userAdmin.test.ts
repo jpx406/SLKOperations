@@ -131,7 +131,6 @@ describe('reconciliation', () => {
       ['competency_orphan', 'NESR-7', 'remove_profile'],
       ['competency_status', 'NESR-3', 'competency_inactive'],
       ['register_extra', 'X-1', null],
-      ['no_competency', 'NESR-2', 'add_profile'],
     ]);
     expect(issues.some((i) => i.kind === 'not_in_wg')).toBe(false);
   });

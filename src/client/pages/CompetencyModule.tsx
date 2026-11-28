@@ -42,7 +42,7 @@ export function CompetencyModule({ mode = 'competency' }: { mode?: 'competency' 
   const theme = useAppTheme();
   const seed = useQuery({ queryKey: ['competency-seed'], queryFn: () => api<CompetencyHost['seed']>('/competency/slk-seed'), staleTime: Infinity });
   // Competency users and their roles are set in Users & Roles (6z.35)
-  const people = useQuery({ queryKey: ['competency-users'], queryFn: () => api<{ profiles: NonNullable<CompetencyHost['people']> }>('/competency/users') });
+  const people = useQuery({ queryKey: ['competency-users'], queryFn: () => api<{ profiles: NonNullable<CompetencyHost['people']>; adopted: boolean }>('/competency/users') });
   if (!me || seed.isPending || people.isPending) return <Skeleton className="h-96" />;
   if (seed.isError) return <Banner tone="danger">{seed.error.message}</Banner>;
   if (people.isError) return <Banner tone="danger">{people.error.message}</Banner>;
@@ -50,7 +50,7 @@ export function CompetencyModule({ mode = 'competency' }: { mode?: 'competency' 
   installCompetencyStorage();
   const host: CompetencyHost = {
     user: me.username, name: me.fullName, admin: me.role === 'admin', canEdit: !!(mode === 'career' ? me.menus.career_development?.edit : me.menus.competency?.edit), mode,
-    theme, seed: seed.data, competencyRole: mine?.role, people: people.data.profiles,
+    theme, seed: seed.data, competencyRole: mine?.role, people: people.data.profiles, peopleAdopted: people.data.adopted,
   };
   return (
     // the module brings its own header and tabs, full width under the SLK Ops bar

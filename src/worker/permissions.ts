@@ -167,6 +167,7 @@ export const WRITE_RULES: { method: string; re: RegExp; menu: string; action: ke
   { method: 'PUT', re: /^\/api\/competency\/users\/[^/]+$/, menu: 'users', action: 'edit' },
   { method: 'DELETE', re: /^\/api\/competency\/users\/[^/]+$/, menu: 'users', action: 'edit' },
   { method: 'POST', re: /^\/api\/competency\/users\/import$/, menu: 'users', action: 'edit' },
+  { method: 'POST', re: /^\/api\/competency\/users\/adopt$/, menu: 'users', action: 'edit' },
   // deleting a draft that was never published (6z.29): admins, approvers, editors or the delete right, checked in the route
   { method: 'DELETE', re: /^\/api\/knowledge\/[^/]+$/, menu: 'knowledge_hub', action: 'view' },
   { method: 'PUT', re: /^\/api\/knowledge\/(settings|people\/[^/]+)$/, menu: 'knowledge_hub', action: 'view' },
@@ -272,6 +273,7 @@ export const READ_RULES: { re: RegExp; menus: string[] | 'any' }[] = [
   { re: /^\/api\/competency\/(kv|kv-list)$/, menus: ['competency', 'career_development'] },
   { re: /^\/api\/competency\/slk-seed$/, menus: ['competency', 'career_development', 'job_risk_profile'] },
   { re: /^\/api\/competency\/risk-data$/, menus: ['competency', 'job_risk_profile'] },
+  { re: /^\/api\/competency\/users\/unlinked$/, menus: ['users'] },
   { re: /^\/api\/competency\/users$/, menus: ['users', 'competency', 'career_development', 'job_risk_profile'] },
   // a person's own Competency profile, shown in the Knowledge Hub header too
   { re: /^\/api\/competency\/me$/, menus: 'any' },

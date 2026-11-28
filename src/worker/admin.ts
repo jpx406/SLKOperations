@@ -7,8 +7,7 @@ import { exportPackage, importApply, importDryRun } from './dataPackage';
 import { MENU_KEYS, effectiveMenus } from './permissions';
 import { USER_MODULES, WG_RIGHT, applyModules, parseUserModules, type UserModules } from '../shared/modules';
 import { FIX_LABEL, competencyRecords, deleteBlockers, reconcileUsers, type FixAction, type PersonRecords, type ReconPerson, type ReconProfile } from '../shared/userAdmin';
-import { checkProfile } from '../shared/competencyUsers';
-import { competencyDataset, competencyRoles } from './competency';
+import { competencyDataset } from './competency';
 import { confirmOwnPassword } from './confirmPassword';
 import { wgUpsert, wgUsers, type WgListUser } from './wgUsers';
 import { syncPeople } from './people';
@@ -250,7 +249,7 @@ async function reconData(env: Env) {
   try { wg = await wgUsers(env, true); } catch (e) { wgError = (e as Error).message; }
   const [people, profiles] = await env.DB.batch([
     env.DB.prepare('SELECT username, full_name, email, employee_eid, active, wg_active FROM user_roles'),
-    env.DB.prepare('SELECT username, employee_id, status FROM competency_users'),
+    env.DB.prepare('SELECT username, employee_id, status FROM competency_users WHERE left_out = 0'),
   ]);
   const dataset = await competencyDataset(env);
   const register = (Array.isArray(dataset?.employees) ? dataset.employees : [])
@@ -297,14 +296,6 @@ admin.post('/reconcile/fix', async (c) => {
     stmts.push(c.env.DB.prepare('DELETE FROM competency_users WHERE username = ?').bind(user));
   } else if (b.fix === 'competency_inactive') {
     stmts.push(c.env.DB.prepare(`UPDATE competency_users SET status = 'Inactive', updated_by = ?, updated_at = ? WHERE username = ?`).bind(me.username, t, user));
-  } else if (b.fix === 'add_profile') {
-    const roles = await competencyRoles(c.env);
-    const viewer = roles.find((r) => r.name === 'Viewer') ?? roles.find((r) => !r.edit);
-    if (!viewer) return c.json({ error: 'Competency has no read-only role to give. Set them up in Competency users.' }, 400);
-    const r = checkProfile({ role: viewer.name }, roles);
-    if ('error' in r) return c.json({ error: r.error }, 400);
-    stmts.push(c.env.DB.prepare(`INSERT INTO competency_users (username, role, can_edit, segment, status, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (username) DO NOTHING`).bind(user, r.value.role, r.value.can_edit, r.value.segment, r.value.status, me.username, t));
   }
   await c.env.DB.batch([...stmts, audit(c.env, me, 'reconcile', 'user_role', user, say)]);
   await syncPeople(c.env);

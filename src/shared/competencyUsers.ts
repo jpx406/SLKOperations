@@ -15,6 +15,21 @@ export const DEFAULT_COMPETENCY_ROLES = [
 ] as const;
 export type CompetencyRoleDef = { name: string; edit: boolean };
 
+// ---- The CDP path follows the grade (6z.75) -------------------------------------------------------------------------
+/** The CDP steps, worded as the Competency system's employee register has them. */
+export const CDP_STEPS = ['Step 1 (T > AO)', 'Step 2 (AO > OP)', 'Step 3 (OP > SV)', 'Step 4 (SV > SSV)', 'Management Development'] as const;
+/** G6 Step 1, G7 Step 2, G8 Step 3, G9 Step 4, G10 and above Management Development; no grade, no path. */
+export function cdpStepForGrade(grade: number | null | undefined): string {
+  if (grade === null || grade === undefined || !Number.isFinite(grade)) return '';
+  if (grade >= 10) return CDP_STEPS[4];
+  return grade >= 6 ? CDP_STEPS[grade - 6] : '';
+}
+/** The grade a CDP step stands for (for a register entry with a step but no grade); null when there is none. */
+export function gradeForCdpStep(step: unknown): number | null {
+  const i = (CDP_STEPS as readonly unknown[]).indexOf(step);
+  return i < 0 ? null : i === 4 ? 10 : 6 + i;
+}
+
 export interface CompetencyProfile {
   username: string;
   /** The role in the Competency system. */
@@ -24,7 +39,16 @@ export interface CompetencyProfile {
   /** The record in the Competency employee register; blank means the same as the username. */
   employee_id: string | null;
   position: string | null; grade: number | null; segment: string; location: string | null; hire_date: string | null; mentor: string | null; status: string;
+  /** When the person started their current CDP step (the step itself follows the grade). */
+  step_start: string | null;
+  notes: string | null;
   updated_by?: string; updated_at?: string;
+}
+
+/** What an active user without saved Competency details has: Viewer, nothing else filled in. */
+export function defaultProfile(username: string, active: boolean): CompetencyProfile {
+  return { username, role: 'Viewer', can_edit: 0, employee_id: null, position: null, grade: null, segment: 'SLK', location: null, hire_date: null, mentor: null,
+    status: active ? 'Active' : 'Inactive', step_start: null, notes: null };
 }
 
 const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
@@ -46,10 +70,13 @@ export function checkProfile(b: Record<string, unknown>, roles: readonly Compete
   if (!(COMPETENCY_STATUSES as readonly string[]).includes(status)) return { error: 'Pick a status from the list' };
   const hire = str(b.hire_date, 10);
   if (hire && !/^\d{4}-\d{2}-\d{2}$/.test(hire)) return { error: 'The hire date must be a date' };
+  const stepStart = str(b.step_start, 10);
+  if (stepStart && !/^\d{4}-\d{2}-\d{2}$/.test(stepStart)) return { error: 'The CDP step start must be a date' };
   return {
     value: {
       role, can_edit: def.edit ? 1 : 0, employee_id: employee || null, position: position || null, grade, segment,
       location: str(b.location, 60) || null, hire_date: hire || null, mentor: str(b.mentor, 40) || null, status,
+      step_start: stepStart || null, notes: str(b.notes, 300) || null,
     },
   };
 }
@@ -69,8 +96,9 @@ export function rolesFromDataset(json: string | null): CompetencyRoleDef[] {
 // and is the key: a row for someone already set up updates them, never adds a second profile; the same Employee ID
 // twice in one file keeps the first row; an Employee ID that is not a SLK Ops user is left out with the reason.
 
-export const COMPETENCY_SHEET_HEADER = ['Employee ID', 'Name', 'Competency role', 'Employee record', 'Position', 'Grade', 'Segment', 'Location', 'Hire date', 'Mentor', 'Status'] as const;
-export const COMPETENCY_SHEET_WIDTHS = [16, 26, 16, 16, 22, 8, 9, 12, 12, 14, 11];
+// 'CDP path' is shown for reading only: the grade sets it, so an upload ignores that column.
+export const COMPETENCY_SHEET_HEADER = ['Employee ID', 'Name', 'Competency role', 'Employee record', 'Position', 'Grade', 'CDP path', 'CDP step start', 'Segment', 'Location', 'Hire date', 'Mentor', 'Status', 'Notes'] as const;
+export const COMPETENCY_SHEET_WIDTHS = [16, 26, 16, 16, 22, 8, 22, 14, 9, 12, 12, 14, 11, 30];
 
 export interface SheetProfileRow { row: number; id: string; values: Record<string, unknown> }
 
@@ -104,6 +132,7 @@ export function profileRowsFromSheet(aoa: unknown[][]): { rows: SheetProfileRow[
         role: cellText(get('Competency role')), employee_id: cellText(get('Employee record')), position: cellText(get('Position')),
         grade: grade === '' ? null : Number(grade), segment: cellText(get('Segment')) || 'SLK', location: cellText(get('Location')),
         hire_date: sheetDate(get('Hire date')), mentor: cellText(get('Mentor')), status: cellText(get('Status')) || 'Active',
+        step_start: sheetDate(get('CDP step start')), notes: cellText(get('Notes')),
       },
     });
   }
@@ -133,7 +162,7 @@ export function planImport(rows: SheetProfileRow[], users: string[], existing: P
     seen.add(key);
     const already = setUp.get(key);
     const username = already ?? userOf.get(key);
-    if (!username) { plan.skip.push({ row: r.row, id: r.id, reason: 'Not a SLK Ops user: add them in People first' }); continue; }
+    if (!username) { plan.skip.push({ row: r.row, id: r.id, reason: 'Not a SLK Ops user: add them under Users first' }); continue; }
     const v = checkProfile(r.values as Record<string, unknown>, roles);
     if ('error' in v) { plan.skip.push({ row: r.row, id: r.id, reason: v.error }); continue; }
     (already ? plan.update : plan.add).push({ row: r.row, username, value: v.value });

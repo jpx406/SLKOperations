@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMPETENCY_SHEET_HEADER, DEFAULT_COMPETENCY_ROLES, checkProfile, planImport, profileRowsFromSheet, rolesFromDataset, sheetDate } from '../src/shared/competencyUsers';
+import { COMPETENCY_SHEET_HEADER, DEFAULT_COMPETENCY_ROLES, cdpStepForGrade, checkProfile, defaultProfile, gradeForCdpStep, planImport, profileRowsFromSheet, rolesFromDataset, sheetDate } from '../src/shared/competencyUsers';
 import { workbook } from '../src/shared/xlsx';
 import { sheetRows } from '../src/client/competency/sheet';
 import { MENU_LABELS, NAV } from '../src/shared/menus';
@@ -38,13 +38,41 @@ describe('Competency profiles', () => {
     const state = { employees: [{ id: 'NESR-1', name: 'One', role: 'Operator', grade: '', position: 'Operator', status: 'Active' }] };
     const people = [
       { username: 'NESR-1', employee_id: null, role: 'Admin', grade: 9, position: 'Slickline Supervisor', segment: 'SLK', location: 'DMM', hire_date: '2019-09-01', mentor: null, status: 'Active', name: 'One', email: null, country: 'Saudi Arabia' },
-      { username: 'NESR-2', employee_id: 'EMP-2', role: 'Operator', grade: 7, position: 'Assistant Operator', segment: 'SLK', location: null, hire_date: null, mentor: 'NESR-1', status: 'Active', name: 'Two', email: 'two@x', country: 'Bahrain' },
+      { username: 'NESR-2', employee_id: 'EMP-2', role: 'Operator', grade: 7, position: 'Assistant Operator', segment: 'SLK', location: null, hire_date: null, mentor: 'NESR-1', status: 'Active', name: 'Two', email: 'two@x', country: 'Bahrain', step: 'Step 2 (AO > OP)' },
     ];
     const out = _slk.syncSlkPeople(state, people);
     expect(out.employees[0]).toMatchObject({ id: 'NESR-1', role: 'Admin', grade: 9, position: 'Slickline Supervisor', location: 'DMM', hire: '2019-09-01' });
     expect(out.employees[1]).toMatchObject({ id: 'EMP-2', name: 'Two', country: 'Bahrain', role: 'Operator', grade: 7, position: 'Assistant Operator', mentor: 'NESR-1', step: 'Step 2 (AO > OP)', email: 'two@x' });
     // nothing to change: the same object, so the module does not save again
     expect(_slk.syncSlkPeople(out, people)).toBe(out);
+  });
+
+  it('before the register is adopted a blank keeps the register value; after, Users & Roles owns every field (6z.75)', () => {
+    const state = { employees: [{ id: 'NESR-1', name: 'One', role: 'Viewer', grade: 8, position: 'Slickline Operator', step: 'Step 3 (OP > SV)', stepStart: '2025-01-01', location: 'DMM', status: 'Active', cdp: { dept: 'SLK' } }] };
+    const blank = [{ username: 'NESR-1', employee_id: null, role: 'Viewer', grade: null, position: null, segment: 'SLK', location: null, hire_date: null, mentor: null, status: 'Active', name: 'One', email: null, country: 'KSA', step: '', step_start: null, notes: null }];
+    const before = _slk.syncSlkPeople(state, blank, false);
+    expect(before.employees[0]).toMatchObject({ grade: 8, step: 'Step 3 (OP > SV)', stepStart: '2025-01-01', location: 'DMM' });
+    const after = _slk.syncSlkPeople(state, blank, true);
+    expect(after.employees[0]).toMatchObject({ grade: '', step: '', stepStart: '', location: '', position: '', name: 'One', cdp: { dept: 'SLK' } });
+    const g9 = [{ ...blank[0], grade: 9, step: 'Step 4 (SV > SSV)', step_start: '2026-02-01' }];
+    expect(_slk.syncSlkPeople(state, g9, true).employees[0]).toMatchObject({ grade: 9, step: 'Step 4 (SV > SSV)', stepStart: '2026-02-01' });
+  });
+});
+
+describe('the grade sets the CDP path (6z.75)', () => {
+  it('G6 to G9 are steps 1 to 4, G10 and above Management Development, no grade no path', () => {
+    expect([6, 7, 8, 9, 10, 12].map(cdpStepForGrade)).toEqual(['Step 1 (T > AO)', 'Step 2 (AO > OP)', 'Step 3 (OP > SV)', 'Step 4 (SV > SSV)', 'Management Development', 'Management Development']);
+    expect(cdpStepForGrade(null)).toBe('');
+    expect(gradeForCdpStep('Step 2 (AO > OP)')).toBe(7);
+    expect(gradeForCdpStep('Management Development')).toBe(10);
+    expect(gradeForCdpStep('')).toBeNull();
+  });
+
+  it('keeps the CDP step start and notes, and checks the date', () => {
+    const roles = rolesFromDataset(null);
+    expect(checkProfile({ role: 'Viewer', step_start: '2026-01-05', notes: ' New hire ' }, roles)).toMatchObject({ value: { step_start: '2026-01-05', notes: 'New hire' } });
+    expect(checkProfile({ role: 'Viewer', step_start: 'soon' }, roles)).toEqual({ error: 'The CDP step start must be a date' });
+    expect(defaultProfile('NESR-9', false)).toMatchObject({ role: 'Viewer', can_edit: 0, status: 'Inactive', grade: null });
   });
 });
 
@@ -79,14 +107,14 @@ describe('Competency users from Excel (6z.36)', () => {
 
   it('reads a downloaded file back, columns by name, grade as G9 or 9', async () => {
     const bytes = workbook('Competency users', [...COMPETENCY_SHEET_HEADER], [
-      ['NESR-1', 'One', 'Admin', '', 'Slickline Supervisor', 'G9', 'SLK', 'DMM', 43709, '', 'Active'],
-      ['NESR-2', 'Two', 'Operator', 'EMP-2', 'Assistant Operator', 7, 'SLK', '', '', 'NESR-1', ''],
-      [null, null, null, null, null, null, null, null, null, null, null],
+      ['NESR-1', 'One', 'Admin', '', 'Slickline Supervisor', 'G9', 'Step 4 (SV > SSV)', '2025-02-01', 'SLK', 'DMM', 43709, '', 'Active', 'Assessor'],
+      ['NESR-2', 'Two', 'Operator', 'EMP-2', 'Assistant Operator', 7, '', '', 'SLK', '', '', 'NESR-1', '', ''],
+      [null, null, null, null, null, null, null, null, null, null, null, null, null, null],
     ]);
     const r = profileRowsFromSheet(await sheetRows(bytes));
     if ('error' in r) throw new Error(r.error);
     expect(r.rows).toHaveLength(2);
-    expect(r.rows[0]).toMatchObject({ row: 2, id: 'NESR-1', values: { role: 'Admin', grade: 9, position: 'Slickline Supervisor', location: 'DMM', hire_date: '2019-09-01', status: 'Active' } });
+    expect(r.rows[0]).toMatchObject({ row: 2, id: 'NESR-1', values: { role: 'Admin', grade: 9, position: 'Slickline Supervisor', location: 'DMM', hire_date: '2019-09-01', status: 'Active', step_start: '2025-02-01', notes: 'Assessor' } });
     expect(r.rows[1]).toMatchObject({ row: 3, id: 'NESR-2', values: { employee_id: 'EMP-2', grade: 7, mentor: 'NESR-1', status: 'Active' } });
     expect(profileRowsFromSheet([['Name', 'Role']])).toHaveProperty('error');
   });
