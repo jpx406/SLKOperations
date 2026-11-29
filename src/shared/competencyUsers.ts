@@ -41,6 +41,8 @@ export interface CompetencyProfile {
   position: string | null; grade: number | null; segment: string; location: string | null; hire_date: string | null; mentor: string | null; status: string;
   /** When the person started their current CDP step (the step itself follows the grade). */
   step_start: string | null;
+  /** The CDP booklet the person follows (6z.76): OP Operator, FS Field Specialist; null follows the position. */
+  cdp_track: string | null;
   notes: string | null;
   updated_by?: string; updated_at?: string;
 }
@@ -48,7 +50,7 @@ export interface CompetencyProfile {
 /** What an active user without saved Competency details has: Viewer, nothing else filled in. */
 export function defaultProfile(username: string, active: boolean): CompetencyProfile {
   return { username, role: 'Viewer', can_edit: 0, employee_id: null, position: null, grade: null, segment: 'SLK', location: null, hire_date: null, mentor: null,
-    status: active ? 'Active' : 'Inactive', step_start: null, notes: null };
+    status: active ? 'Active' : 'Inactive', step_start: null, cdp_track: null, notes: null };
 }
 
 const str = (v: unknown, n: number) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
@@ -72,13 +74,25 @@ export function checkProfile(b: Record<string, unknown>, roles: readonly Compete
   if (hire && !/^\d{4}-\d{2}-\d{2}$/.test(hire)) return { error: 'The hire date must be a date' };
   const stepStart = str(b.step_start, 10);
   if (stepStart && !/^\d{4}-\d{2}-\d{2}$/.test(stepStart)) return { error: 'The CDP step start must be a date' };
+  const track = cdpTrackValue(b.cdp_track);
+  if (track === undefined) return { error: 'The CDP track is Operator or Field Specialist, or blank to follow the position' };
   return {
     value: {
       role, can_edit: def.edit ? 1 : 0, employee_id: employee || null, position: position || null, grade, segment,
       location: str(b.location, 60) || null, hire_date: hire || null, mentor: str(b.mentor, 40) || null, status,
-      step_start: stepStart || null, notes: str(b.notes, 300) || null,
+      step_start: stepStart || null, cdp_track: track, notes: str(b.notes, 300) || null,
     },
   };
+}
+
+/** A CDP track as typed or uploaded: OP or FS, the labels Operator and Field Specialist, or blank for automatic (null).
+ *  undefined when it is none of those. */
+export function cdpTrackValue(v: unknown): 'OP' | 'FS' | null | undefined {
+  const t = typeof v === 'string' ? v.trim().toLowerCase() : v === null || v === undefined ? '' : String(v).toLowerCase();
+  if (t === '' || t === 'automatic' || t === 'auto') return null;
+  if (t === 'op' || t === 'operator') return 'OP';
+  if (t === 'fs' || t === 'field specialist') return 'FS';
+  return undefined;
 }
 
 /** The Competency roles from the saved dataset's role definitions, else the defaults. */
@@ -97,8 +111,8 @@ export function rolesFromDataset(json: string | null): CompetencyRoleDef[] {
 // twice in one file keeps the first row; an Employee ID that is not a SLK Ops user is left out with the reason.
 
 // 'CDP path' is shown for reading only: the grade sets it, so an upload ignores that column.
-export const COMPETENCY_SHEET_HEADER = ['Employee ID', 'Name', 'Competency role', 'Employee record', 'Position', 'Grade', 'CDP path', 'CDP step start', 'Segment', 'Location', 'Hire date', 'Mentor', 'Status', 'Notes'] as const;
-export const COMPETENCY_SHEET_WIDTHS = [16, 26, 16, 16, 22, 8, 22, 14, 9, 12, 12, 14, 11, 30];
+export const COMPETENCY_SHEET_HEADER = ['Employee ID', 'Name', 'Competency role', 'Employee record', 'Position', 'Grade', 'CDP path', 'CDP track', 'CDP step start', 'Segment', 'Location', 'Hire date', 'Mentor', 'Status', 'Notes'] as const;
+export const COMPETENCY_SHEET_WIDTHS = [16, 26, 16, 16, 22, 8, 22, 16, 14, 9, 12, 12, 14, 11, 30];
 
 export interface SheetProfileRow { row: number; id: string; values: Record<string, unknown> }
 
@@ -132,7 +146,8 @@ export function profileRowsFromSheet(aoa: unknown[][]): { rows: SheetProfileRow[
         role: cellText(get('Competency role')), employee_id: cellText(get('Employee record')), position: cellText(get('Position')),
         grade: grade === '' ? null : Number(grade), segment: cellText(get('Segment')) || 'SLK', location: cellText(get('Location')),
         hire_date: sheetDate(get('Hire date')), mentor: cellText(get('Mentor')), status: cellText(get('Status')) || 'Active',
-        step_start: sheetDate(get('CDP step start')), notes: cellText(get('Notes')),
+        ...(col('CDP step start') < 0 ? {} : { step_start: sheetDate(get('CDP step start')) }), ...(col('CDP track') < 0 ? {} : { cdp_track: cellText(get('CDP track')) }),
+        ...(col('Notes') < 0 ? {} : { notes: cellText(get('Notes')) }),
       },
     });
   }
@@ -149,7 +164,7 @@ export interface ImportPlan {
  * What an upload would do. `users` are the SLK Ops usernames; `existing` the people already set up (matched on their
  * username or their employee record, case aside). Nothing here writes.
  */
-export function planImport(rows: SheetProfileRow[], users: string[], existing: Pick<CompetencyProfile, 'username' | 'employee_id'>[], roles: readonly CompetencyRoleDef[]): ImportPlan {
+export function planImport(rows: SheetProfileRow[], users: string[], existing: (Pick<CompetencyProfile, 'username' | 'employee_id'> & Partial<Pick<CompetencyProfile, 'step_start' | 'cdp_track' | 'notes'>>)[], roles: readonly CompetencyRoleDef[]): ImportPlan {
   const plan: ImportPlan = { add: [], update: [], skip: [] };
   const userOf = new Map(users.map((u) => [u.toLowerCase(), u]));
   const setUp = new Map<string, string>();
@@ -163,7 +178,9 @@ export function planImport(rows: SheetProfileRow[], users: string[], existing: P
     const already = setUp.get(key);
     const username = already ?? userOf.get(key);
     if (!username) { plan.skip.push({ row: r.row, id: r.id, reason: 'Not a SLK Ops user: add them under Users first' }); continue; }
-    const v = checkProfile(r.values as Record<string, unknown>, roles);
+    // a file without one of the newer columns keeps what is saved there
+    const saved = existing.find((e) => e.username === username);
+    const v = checkProfile({ step_start: saved?.step_start, cdp_track: saved?.cdp_track, notes: saved?.notes, ...r.values }, roles);
     if ('error' in v) { plan.skip.push({ row: r.row, id: r.id, reason: v.error }); continue; }
     (already ? plan.update : plan.add).push({ row: r.row, username, value: v.value });
   }

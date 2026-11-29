@@ -2132,3 +2132,17 @@ Most of this group landed in 6z.67 (sync guards, one sync at a time, the nightly
   - `npm run check` passes: 556 Node and 47 Worker tests. New tests cover the grade rule, step start and notes, the sync before and after the bring-in, everyone listed, someone deleted then added back, the bring-in preview and apply, and unlinked entries.
   - In the preview, the bring-in filled 5 local people. The register showed them read-only with the 7 crew entries listed apart. A step start set in Users & Roles showed in Career Development (01 May 2025, 18 months).
   - At 390 px there is no sideways scroll and no console errors.
+
+## 6z.76 Career Development follows the two slickline CDP booklets
+
+The wireline-based plan of 6z.34 is replaced by the NESR slickline booklets (Operator and Field Specialist, Rev 2.0 June 2021).
+
+- **Rules** (`src/shared/cdpBooklet.ts`): both booklets as data and one function that works out a person's status from the records: training passes, certifications, proficiency levels, approved jobs, technical control and break-out assessments, reviews, and time in step.
+- **CDP track** (migration 0043, `competency_users.cdp_track`): Operator or Field Specialist, in Users & Roles and its Excel; blank follows the position. A file without the CDP track, step start or notes column keeps what is saved.
+- **Screens:** CDP Progress with a CDP file per person (to do, training, certifications, competency, jobs and promotion, reviews), targets, exemptions, a printable CDP record; Reviews (quarterly, self-evaluation, year-end; overdue flags); Reference (both booklets). The seven-check Promotion Tracker is gone from the screens; its data stays.
+- **Catalog:** what the booklets name and the catalog lacked is added once. Added certifications carry the role "CDP only" and added courses are marked `cdp`, so neither is required of anyone, locks anyone out of a crew, or counts in the Matrix. The old steps are kept in `cdpStepsWireline`.
+- **Access:** promotion values, ticks, targets, exemptions and reviews need the approve right; a role without it sees only its own CDP file on screen (the dataset itself is still shared).
+
+Owner's decisions: track set in Users & Roles with a default from the position; add missing catalog items and link the rest; appraisal scale A to E; quarterly reviews, counts from records, targets and exemptions, printable record.
+
+**Verified:** `npm run check` (579 Node, 48 Worker tests). Tables 1, 4 and 5 compared with the PDFs by text position (Table 1 of the Field Specialist Step 4 has none). In the preview: target, exemption, year-end appraisal, print, reload; all screens at 1280 and 390 px, no console errors, no sideways scroll. Not deployed.

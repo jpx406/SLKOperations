@@ -22,7 +22,7 @@ export const MODULES: { key: ModuleKey; label: string; blurb: string; home: stri
   { key: 'slk', label: 'SLK Operations Hub', blurb: 'Schedule, jobs from design to closure, quality, attendance, inventory, wires and bonus. Includes the Knowledge Hub, Competency and Career Development.', home: '/operation/schedule' },
   { key: 'knowledge', label: 'Knowledge Hub', blurb: 'Lessons and best practices, SOPs, work instructions, forms, client procedures and reference manuals.', home: '/knowledge' },
   { key: 'competency', label: 'Competency', blurb: 'Experience per person and service, from completed jobs: Basic, Intermediate, Advance and Expert levels.', home: '/competency' },
-  { key: 'career', label: 'Career Development', blurb: 'The Career Development Plan: each person\u2019s progress through the steps, the step requirements and the promotion tracker.', home: '/career' },
+  { key: 'career', label: 'Career Development', blurb: 'The Career Development Plan: each person\u2019s progress through the steps, their CDP file, the quarterly reviews and the two booklets.', home: '/career' },
 ];
 
 type Rights = Record<string, { view: boolean; edit: boolean; delete: boolean }>;

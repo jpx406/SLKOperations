@@ -14,6 +14,7 @@ import { FILL_SCOPE_LABEL, type Category, type FillScope } from '../../shared/at
 import { CODES, CODE_LIST } from '../../shared/attendance';
 import type { Role, WgStatus } from '../../shared/types';
 import { COMPETENCY_GRADES, COMPETENCY_POSITIONS, COMPETENCY_SEGMENTS, COMPETENCY_SHEET_HEADER, COMPETENCY_SHEET_WIDTHS, COMPETENCY_STATUSES, CDP_STEPS, cdpStepForGrade, profileRowsFromSheet, type CompetencyProfile, type CompetencyRoleDef, type SheetProfileRow } from '../../shared/competencyUsers';
+import { CDP_TRACKS, cdpTrackForPosition, cdpTrackLabel, type CdpTrack } from '../../shared/cdpBooklet';
 import { workbook, type Cell } from '../../shared/xlsx';
 import { USER_MODULES, type UserModuleKey, type UserModules } from '../../shared/modules';
 import { FIX_LABEL, type FixAction, type ReconIssue } from '../../shared/userAdmin';
@@ -1140,7 +1141,7 @@ function ApprovalsPanel() {
 // what Competency and Career Development need about them, copied into the Competency register whenever it opens.
 // Every active user is in Competency unless an admin left them out; the grade sets the CDP path.
 
-interface CompetencyRow extends CompetencyProfile { name: string; email: string | null; country: string; active: number; step: string; saved: boolean }
+interface CompetencyRow extends CompetencyProfile { name: string; email: string | null; country: string; active: number; step: string; track: CdpTrack; saved: boolean }
 interface CompetencyUsersReply { roles: CompetencyRoleDef[]; profiles: CompetencyRow[]; leftOut: { username: string; name: string }[]; adopted: boolean }
 const useCompetencyUsers = () => useQuery({ queryKey: ['competency-users'], queryFn: () => api<CompetencyUsersReply>('/competency/users') });
 
@@ -1148,10 +1149,10 @@ function PersonCompetency({ username, name, onSaved }: { username: string; name:
   const qc = useQueryClient();
   const q = useCompetencyUsers();
   const cur = q.data?.profiles.find((p) => p.username.toLowerCase() === username.toLowerCase());
-  const blank = { role: 'Viewer', employee_id: '', position: '', grade: '', segment: 'SLK', location: '', hire_date: '', step_start: '', mentor: '', status: 'Active', notes: '' };
+  const blank = { role: 'Viewer', employee_id: '', position: '', grade: '', segment: 'SLK', location: '', hire_date: '', step_start: '', cdp_track: '', mentor: '', status: 'Active', notes: '' };
   const [f, setF] = useState<typeof blank | null>(null);
   const v = f ?? (cur ? { role: cur.role, employee_id: cur.employee_id ?? '', position: cur.position ?? '', grade: cur.grade ? String(cur.grade) : '', segment: cur.segment, location: cur.location ?? '',
-    hire_date: cur.hire_date ?? '', step_start: cur.step_start ?? '', mentor: cur.mentor ?? '', status: cur.status, notes: cur.notes ?? '' } : blank);
+    hire_date: cur.hire_date ?? '', step_start: cur.step_start ?? '', cdp_track: cur.cdp_track ?? '', mentor: cur.mentor ?? '', status: cur.status, notes: cur.notes ?? '' } : blank);
   const [msg, setMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const set = (k: keyof typeof blank, val: string) => { setMsg(null); setF({ ...v, [k]: val }); };
   const done = (text: string) => { setMsg({ tone: 'success', text }); setF(null); qc.invalidateQueries({ queryKey: ['competency-users'] }); onSaved?.(text); };
@@ -1189,6 +1190,11 @@ function PersonCompetency({ username, name, onSaved }: { username: string; name:
         </Field>
         <Field id={id('grade')} label="Grade" hint={path ? `CDP path: ${path}` : 'No grade, no CDP path'}>
           <Select id={id('grade')} className={inputClass} value={v.grade} onChange={(e) => set('grade', e.target.value)}><option value="">Not set</option>{COMPETENCY_GRADES.map((g) => <option key={g} value={g}>G{g}</option>)}</Select>
+        </Field>
+        <Field id={id('track')} label="CDP track" hint={`The booklet they follow. Automatic: ${cdpTrackLabel(cdpTrackForPosition(v.position))}, from the position`}>
+          <Select id={id('track')} className={inputClass} value={v.cdp_track} disabled={!path} onChange={(e) => set('cdp_track', e.target.value)}>
+            <option value="">Automatic</option>{CDP_TRACKS.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+          </Select>
         </Field>
         <Field id={id('stepstart')} label="CDP step start" hint="When they started their current step">
           <input id={id('stepstart')} type="date" className={inputClass} value={v.step_start} disabled={!path} onChange={(e) => set('step_start', e.target.value)} />
@@ -1360,8 +1366,8 @@ function CompetencyUsers() {
       {pick && <PersonCompetency username={pick.username} name={pick.name} onSaved={() => setAdding('')} />}
       {!shown.length ? <EmptyState title={needle ? 'Nobody matches' : 'Nobody in Competency yet'}>{needle ? 'Try another name or ID.' : 'Active users appear here on their own.'}</EmptyState> : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[44rem] text-sm">
-            <thead><tr className="label-caps text-left text-text-muted">{['Name', 'Competency role', 'Position', 'Grade', 'CDP path', 'Status', ''].map((h) => <th key={h} scope="col" className="py-1 pr-3">{h}</th>)}</tr></thead>
+          <table className="w-full min-w-[50rem] text-sm">
+            <thead><tr className="label-caps text-left text-text-muted">{['Name', 'Competency role', 'Position', 'Grade', 'CDP path', 'CDP track', 'Status', ''].map((h) => <th key={h} scope="col" className="py-1 pr-3">{h}</th>)}</tr></thead>
             <tbody>
               {shown.map((p) => (
                 <tr key={p.username} className="border-t border-border align-top">
@@ -1370,6 +1376,7 @@ function CompetencyUsers() {
                   <td className="py-2 pr-3">{p.position ?? '—'}</td>
                   <td className="py-2 pr-3">{p.grade ? `G${p.grade}` : '—'}</td>
                   <td className="py-2 pr-3">{p.step ? p.step.replace(/ \(.*\)$/, '') : <span className="text-text-subtle">None</span>}</td>
+                  <td className="py-2 pr-3">{p.step ? <>{cdpTrackLabel(p.track)}{!p.cdp_track && <span className="ml-1 text-xs text-text-subtle">(auto)</span>}</> : '—'}</td>
                   <td className="py-2 pr-3">{p.status}</td>
                   <td className="whitespace-nowrap py-2 text-right">
                     <Button size="sm" variant="ghost" onClick={() => { setDeleting(null); setOpen(open === p.username ? null : p.username); }}>{open === p.username ? 'Close' : 'Edit'}</Button>
@@ -1398,7 +1405,7 @@ function CompetencyExcel({ profiles }: { profiles: CompetencyRow[] }) {
   const [msg, setMsg] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const download = () => {
     // everyone in Competency; the CDP path column is for reading (the grade sets it)
-    const rows: Cell[][] = profiles.map((p) => [p.username, p.name, p.role, p.employee_id ?? '', p.position ?? '', p.grade ?? '', p.step, p.step_start ?? '', p.segment, p.location ?? '',
+    const rows: Cell[][] = profiles.map((p) => [p.username, p.name, p.role, p.employee_id ?? '', p.position ?? '', p.grade ?? '', p.step, p.cdp_track ? cdpTrackLabel(p.cdp_track) : '', p.step_start ?? '', p.segment, p.location ?? '',
       p.hire_date ?? '', p.mentor ?? '', p.status, p.notes ?? '']);
     saveFile(`competency-users-${new Date().toISOString().slice(0, 10)}.xlsx`, workbook('Competency users', [...COMPETENCY_SHEET_HEADER], rows, COMPETENCY_SHEET_WIDTHS),
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

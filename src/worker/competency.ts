@@ -4,6 +4,7 @@ import { logRow } from './lib';
 import { confirmOwnPassword } from './confirmPassword';
 import { COMPETENCY_GRADES, COMPETENCY_POSITIONS, COMPETENCY_SEGMENTS, COMPETENCY_STATUSES, cdpStepForGrade, checkProfile, defaultProfile, gradeForCdpStep, planImport, rolesFromDataset, type CompetencyProfile, type SheetProfileRow } from '../shared/competencyUsers';
 import { competencyRecords } from '../shared/userAdmin';
+import { cdpTrackOf, type CdpTrack } from '../shared/cdpBooklet';
 
 // Storage for the Competency module (6z.34): the NESR Competency Framework System keeps its data through a
 // four-call key/value contract (get, set, delete, list by prefix), here on D1 with large values in the R2 bucket.
@@ -163,21 +164,21 @@ export async function competencyDataset(env: Env): Promise<Record<string, unknow
   const row = await env.DB.prepare(`SELECT value, r2_key FROM competency_kv WHERE key = ? AND owner = ''`).bind(STORE_KEY).first<Row>();
   try { const v = await readValue(env, row); return v ? (JSON.parse(v) as Record<string, unknown>) : null; } catch { return null; }
 }
-const PROFILE_COLS = 'c.username, c.role, c.can_edit, c.employee_id, c.position, c.grade, c.segment, c.location, c.hire_date, c.mentor, c.status, c.step_start, c.notes, c.updated_by, c.updated_at';
+const PROFILE_COLS = 'c.username, c.role, c.can_edit, c.employee_id, c.position, c.grade, c.segment, c.location, c.hire_date, c.mentor, c.status, c.step_start, c.cdp_track, c.notes, c.updated_by, c.updated_at';
 
 type PersonRow = { username: string; name: string; email: string | null; countries: string; active: number; has_profile: number; left_out: number | null } & {
   [K in keyof Omit<CompetencyProfile, 'username'>]: CompetencyProfile[K] | null };
-export type CompetencyPerson = CompetencyProfile & { name: string; email: string | null; country: string; active: number; step: string; saved: boolean };
+export type CompetencyPerson = CompetencyProfile & { name: string; email: string | null; country: string; active: number; step: string; track: CdpTrack; saved: boolean };
 
 /** A user's Competency details: what was saved, else the defaults; the CDP step follows the grade (6z.75). */
 function person(r: PersonRow): CompetencyPerson {
   const d = defaultProfile(r.username, !!r.active);
   const p: CompetencyProfile = r.has_profile
     ? { username: r.username, role: r.role ?? d.role, can_edit: r.can_edit ?? 0, employee_id: r.employee_id, position: r.position, grade: r.grade, segment: r.segment ?? d.segment,
-      location: r.location, hire_date: r.hire_date, mentor: r.mentor, status: r.status ?? d.status, step_start: r.step_start, notes: r.notes,
+      location: r.location, hire_date: r.hire_date, mentor: r.mentor, status: r.status ?? d.status, step_start: r.step_start, cdp_track: r.cdp_track, notes: r.notes,
       updated_by: r.updated_by ?? undefined, updated_at: r.updated_at ?? undefined }
     : d;
-  return { ...p, name: r.name, email: r.email, active: r.active, step: cdpStepForGrade(p.grade), saved: !!r.has_profile, country: (JSON.parse(r.countries || '[]') as string[])[0] ?? '' };
+  return { ...p, name: r.name, email: r.email, active: r.active, step: cdpStepForGrade(p.grade), track: cdpTrackOf(p.cdp_track, p.position), saved: !!r.has_profile, country: (JSON.parse(r.countries || '[]') as string[])[0] ?? '' };
 }
 
 /** Everyone in Competency: every active SLK Ops user, plus anyone with saved details, less those an admin left out. */
@@ -209,13 +210,13 @@ competency.get('/me', async (c) => {
   return c.json({ profile: row ?? defaultProfile(user.username, true) });
 });
 
-const UPSERT = `INSERT INTO competency_users (username, role, can_edit, employee_id, position, grade, segment, location, hire_date, mentor, status, step_start, notes, left_out, updated_by, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+const UPSERT = `INSERT INTO competency_users (username, role, can_edit, employee_id, position, grade, segment, location, hire_date, mentor, status, step_start, cdp_track, notes, left_out, updated_by, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
   ON CONFLICT (username) DO UPDATE SET role = excluded.role, can_edit = excluded.can_edit, employee_id = excluded.employee_id, position = excluded.position,
     grade = excluded.grade, segment = excluded.segment, location = excluded.location, hire_date = excluded.hire_date, mentor = excluded.mentor,
-    status = excluded.status, step_start = excluded.step_start, notes = excluded.notes, left_out = 0, updated_by = excluded.updated_by, updated_at = excluded.updated_at`;
+    status = excluded.status, step_start = excluded.step_start, cdp_track = excluded.cdp_track, notes = excluded.notes, left_out = 0, updated_by = excluded.updated_by, updated_at = excluded.updated_at`;
 const upsert = (env: Env, username: string, v: Omit<CompetencyProfile, 'username'>, by: string, at: string) =>
-  env.DB.prepare(UPSERT).bind(username, v.role, v.can_edit, v.employee_id, v.position, v.grade, v.segment, v.location, v.hire_date, v.mentor, v.status, v.step_start, v.notes, by, at);
+  env.DB.prepare(UPSERT).bind(username, v.role, v.can_edit, v.employee_id, v.position, v.grade, v.segment, v.location, v.hire_date, v.mentor, v.status, v.step_start, v.cdp_track, v.notes, by, at);
 
 /** Set a person's Competency details (and bring them back if they were left out). Users & Roles (the Users tab's edit right). */
 competency.put('/users/:username', async (c) => {
@@ -270,7 +271,7 @@ competency.post('/users/import', async (c) => {
   const rows = (b.rows as SheetProfileRow[]).filter((r) => r && typeof r.id === 'string' && typeof r.row === 'number' && r.values && typeof r.values === 'object');
   const [users, existing, roles] = await Promise.all([
     c.env.DB.prepare('SELECT username FROM user_roles').all<{ username: string }>(),
-    c.env.DB.prepare('SELECT username, employee_id FROM competency_users WHERE left_out = 0').all<{ username: string; employee_id: string | null }>(),
+    c.env.DB.prepare('SELECT username, employee_id, step_start, cdp_track, notes FROM competency_users WHERE left_out = 0').all<Pick<CompetencyProfile, 'username' | 'employee_id' | 'step_start' | 'cdp_track' | 'notes'>>(),
     competencyRoles(c.env),
   ]);
   const plan = planImport(rows, users.results.map((u) => u.username), existing.results, roles);

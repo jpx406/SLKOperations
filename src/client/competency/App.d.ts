@@ -18,7 +18,7 @@ export interface CompetencyHost {
   competencyRole?: string;
   /** Competency users from SLK Ops Users & Roles, copied into the employee register on load (6z.35). Every active
    *  user, with the CDP step their grade sets (6z.75). */
-  people?: { username: string; employee_id: string | null; role: string; position: string | null; grade: number | null; segment: string; location: string | null; hire_date: string | null; mentor: string | null; status: string; name: string; email: string | null; country: string; step?: string; step_start?: string | null; notes?: string | null }[];
+  people?: { username: string; employee_id: string | null; role: string; position: string | null; grade: number | null; segment: string; location: string | null; hire_date: string | null; mentor: string | null; status: string; name: string; email: string | null; country: string; step?: string; track?: string; step_start?: string | null; notes?: string | null }[];
   /** The register's own details were brought into Users & Roles, which from then on owns every field (6z.75). */
   peopleAdopted?: boolean;
   /** What a new dataset starts from: SLK's people, services and countries. */

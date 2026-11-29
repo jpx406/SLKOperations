@@ -75,6 +75,17 @@ describe('everyone in Competency, the grade sets the CDP path', () => {
     expect((await list()).profiles.find((p) => p.username === 'new1')!.step).toBe('Management Development');
   });
 
+  it('saves the CDP track; blank follows the position; anything else is refused', async () => {
+    const put = (body: Record<string, unknown>) => call(t, 'PUT', '/competency/users/new1', { cookie: admin, body: { role: 'Viewer', grade: 7, ...body } });
+    const track = async () => ((await list()).profiles.find((p) => p.username === 'new1') as unknown as { cdp_track: string | null; track: string });
+    expect((await put({ position: 'Field Specialist' })).status).toBe(200);
+    expect(await track()).toMatchObject({ cdp_track: null, track: 'FS' });
+    expect((await put({ position: 'Field Specialist', cdp_track: 'OP' })).status).toBe(200);
+    expect(await track()).toMatchObject({ cdp_track: 'OP', track: 'OP' });
+    expect((await put({ cdp_track: 'XX' })).status).toBe(400);
+    expect((await put({ grade: 11, step_start: '2026-03-01' })).status).toBe(200);
+  });
+
   it('someone deleted from Competency leaves the list until saved again', async () => {
     await run(t, `INSERT INTO competency_users (username, left_out, updated_by, updated_at) VALUES ('sup1', 1, 'adm1', '2026-11-28T00:00:00Z')`);
     let l = await list();

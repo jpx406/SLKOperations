@@ -107,16 +107,26 @@ describe('Competency users from Excel (6z.36)', () => {
 
   it('reads a downloaded file back, columns by name, grade as G9 or 9', async () => {
     const bytes = workbook('Competency users', [...COMPETENCY_SHEET_HEADER], [
-      ['NESR-1', 'One', 'Admin', '', 'Slickline Supervisor', 'G9', 'Step 4 (SV > SSV)', '2025-02-01', 'SLK', 'DMM', 43709, '', 'Active', 'Assessor'],
-      ['NESR-2', 'Two', 'Operator', 'EMP-2', 'Assistant Operator', 7, '', '', 'SLK', '', '', 'NESR-1', '', ''],
+      ['NESR-1', 'One', 'Admin', '', 'Slickline Supervisor', 'G9', 'Step 4 (SV > SSV)', 'Field Specialist', '2025-02-01', 'SLK', 'DMM', 43709, '', 'Active', 'Assessor'],
+      ['NESR-2', 'Two', 'Operator', 'EMP-2', 'Assistant Operator', 7, '', '', '', 'SLK', '', '', 'NESR-1', '', ''],
       [null, null, null, null, null, null, null, null, null, null, null, null, null, null],
     ]);
     const r = profileRowsFromSheet(await sheetRows(bytes));
     if ('error' in r) throw new Error(r.error);
     expect(r.rows).toHaveLength(2);
-    expect(r.rows[0]).toMatchObject({ row: 2, id: 'NESR-1', values: { role: 'Admin', grade: 9, position: 'Slickline Supervisor', location: 'DMM', hire_date: '2019-09-01', status: 'Active', step_start: '2025-02-01', notes: 'Assessor' } });
+    expect(r.rows[0]).toMatchObject({ row: 2, id: 'NESR-1', values: { role: 'Admin', grade: 9, position: 'Slickline Supervisor', location: 'DMM', hire_date: '2019-09-01', status: 'Active', step_start: '2025-02-01', cdp_track: 'Field Specialist', notes: 'Assessor' } });
     expect(r.rows[1]).toMatchObject({ row: 3, id: 'NESR-2', values: { employee_id: 'EMP-2', grade: 7, mentor: 'NESR-1', status: 'Active' } });
     expect(profileRowsFromSheet([['Name', 'Role']])).toHaveProperty('error');
+  });
+
+  it('keeps the saved CDP track, step start and notes when the file has no such column', () => {
+    const r = profileRowsFromSheet([['Employee ID', 'Competency role'], ['NESR-1', 'Operator']]);
+    if ('error' in r) throw new Error(r.error);
+    const saved = [{ username: 'NESR-1', employee_id: null, cdp_track: 'FS', step_start: '2025-02-01', notes: 'Kept' }];
+    expect(planImport(r.rows, ['NESR-1'], saved, roles).update[0]!.value).toMatchObject({ cdp_track: 'FS', step_start: '2025-02-01', notes: 'Kept' });
+    const cleared = profileRowsFromSheet([['Employee ID', 'Competency role', 'CDP track'], ['NESR-1', 'Operator', '']]);
+    if ('error' in cleared) throw new Error(cleared.error);
+    expect(planImport(cleared.rows, ['NESR-1'], saved, roles).update[0]!.value.cdp_track).toBeNull();
   });
 
   it('updates who is set up, adds the rest, never twice for one Employee ID', () => {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, createContext, useContext } from "react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, PieChart, Pie, Cell, AreaChart, Area, Legend, LabelList } from "recharts";
 import { XLSX } from "./sheet";
+import { CDP_TRACKS, CDP_RATINGS, CDP_REVIEW_TYPES, CDP_NEW_SERVICE_UNIT, cdpTrackOf, cdpTrackLabel, cdpStepNum, cdpFindStep as cdpFindBookletStep, cdpSeedSteps, cdpStatus, cdpVerdict } from "../../shared/cdpBooklet";
 
 /* ---------------- roles & permissions (data-driven — editable in Administration → Users & Roles) ---------------- */
 /* ---------------- NESR corporate marks (embedded, transparent PNG) ----------------
@@ -17,7 +18,7 @@ const SUBTAB_MAP = {
   Administration: ["Employees","Users & Roles","Framework and Records","Catalog","Reference","Governance","Data"],
   Matrix: ["Proficiency","Certifications","Training"],
   Tools: ["Risk Tool","Crew Check"],
-  CDP: ["CDP Progress","Reference","CDP Promotion Tracker"],
+  CDP: ["CDP Progress","Reviews","Reference"],
 };
 /* Level-2: children of a level-1 sub-tab that themselves have their own pills.
    Keyed "ParentTab>Child" — used to gate Catalog's and Framework and Records' own pills. */
@@ -399,11 +400,8 @@ const normalizeReq = s => {
         exclusive: typeof g.exclusive === "boolean" ? g.exclusive
           : ["Core Services","Advance Services","Special Services"].includes(g.name) }))
     : DEFAULT_PROGRESSION_GROUPS.map(g => ({ ...g }));
-  /* CDP steps: admin-editable, seeded from the real NESR CDP booklet. Kept
-     entirely separate from the existing state.cdp tracker (below) — this is
-     new, additive data, not a replacement, per the incremental build plan. */
-  const cdpSteps = (s.cdpSteps && s.cdpSteps.length) ? s.cdpSteps : CDP_STEPS_DEFAULT.map(st => ({ ...st }));
   const cdpProgress = s.cdpProgress || [];
+  const cdpReviews = s.cdpReviews || [];
   /* roleDefs migration: CDP moved from a Tools sub-tab to its own top-level
      tab. roleDefs is deep-cloned from DEFAULT_ROLE_DEFS once at first save
      and persisted from then on — an existing, already-used dataset's saved
@@ -419,6 +417,11 @@ const normalizeReq = s => {
     const toolsIdx = r.tabs.indexOf("Tools");
     const tabs = [...r.tabs.slice(0, toolsIdx), "CDP", ...r.tabs.slice(toolsIdx)];
     return { ...r, tabs };
+  }).map(r => {
+    /* 6z.76: the CDP's sub-tabs are CDP Progress, Reviews and Reference; a role picked the old Promotion Tracker gets Reviews. */
+    const picked = r.subTabs?.CDP;
+    if (!Array.isArray(picked) || !picked.includes("CDP Promotion Tracker")) return r;
+    return { ...r, subTabs: { ...r.subTabs, CDP: [...picked.filter(x => x !== "CDP Promotion Tracker"), ...(picked.includes("Reviews") ? [] : ["Reviews"])] } };
   });
   const catalog = (s.catalog || []).map(r => {
     if (Array.isArray(r.groups)) return r;
@@ -432,7 +435,10 @@ const normalizeReq = s => {
   // Certification templates dropped OJT and Self Train — fold older 11-column rows down to 9.
   const certCatalog = (s.certCatalog || []).map(c => ({ ...c, req: migrateCertReq(c.req), elements: c.elements || [], roles: (c.roles && c.roles.length) ? c.roles : ["Operator"] }));
   const certGenericTemplate = migrateCertReq(s.certGenericTemplate || CERT_REQ_DEFAULT);
-  return { ...s, reqMaster, reqByElement, certCatalog, certGenericTemplate, progressionGroups, catalog, countries, locations, cdpSteps, cdpProgress, roleDefs };
+  const out = { ...s, reqMaster, reqByElement, certCatalog, certGenericTemplate, progressionGroups, catalog, countries, locations, cdpProgress, cdpReviews, roleDefs };
+  /* 6z.76: the slickline booklets replace the wireline-based steps once; the old steps are kept aside, unused. */
+  if (s.cdpBookletVersion === CDP_BOOKLET_VERSION && Array.isArray(s.cdpSteps) && s.cdpSteps.length) return out;
+  return { ...out, ...cdpSeedInto(out), cdpBookletVersion: CDP_BOOKLET_VERSION, ...(s.cdpSteps && s.cdpSteps.length && !s.cdpStepsWireline ? { cdpStepsWireline: s.cdpSteps } : {}) };
 };
 const CERT_REQ_HDR = ["In House","Online","Exposure Jobs","Validity (years)","Tech","Practical","Retain Jobs/yr","Tech (retain)","Practical (retain)"];
 /* Certification template indices after dropping OJT and Self Train:
@@ -501,257 +507,44 @@ const withGroupAdded = (s, current, name) => {
   return [...cur.filter(g => !isExclusiveGroup(s, g)), name];
 };
 
-/* ---------------- CDP step requirements (NESR slides 3-4) ---------------- */
-/* ============================================================================
-   NESR CDP (Career Development Plan) for slickline crews, adapted (6z.34) from the
-   wireline "CDP Booklet – Field Engineer v5 WL"; the slickline booklet replaces it when issued
-   ============================================================================
-   This is deliberately a NEW, separate constant from CDP_REF/CDP_CHECKS below
-   — nothing in the existing Tools -> CDP tracker is touched by this addition.
-   That tracker keeps working exactly as it did before; this is the accurate,
-   structured data extracted from the real booklet, wired up incrementally
-   starting with a reference view. See CDP_REF's own comment for the plan.
+/* ---------------- Career Development Plan (6z.76) ----------------
+   The two NESR slickline booklets (Operator, Field Specialist, Rev 2.0 June 2021) and the progress rules live in
+   src/shared/cdpBooklet.ts. state.cdpSteps is the admin's copy of the eight steps: Catalog › CDP Steps links each
+   booklet item to its certification, element or training course, and can add or remove items. It is seeded once from
+   the booklets (cdpBookletVersion 2, which replaced the wireline-based plan of 6z.34); booklet items with no catalog
+   entry are added to the catalog under the booklet's own name (the owner's choice).
+   Per person: the grade sets the step number (Users & Roles), the CDP track picks the booklet, and
+   state.cdpProgress / state.cdpReviews hold what is typed in: promotion values, modules marked done by hand,
+   optional items made targets, service exemptions, and the quarterly reviews and year-end appraisals. */
+const CDP_BOOKLET_VERSION = 2;
+const CDP_ADDED_NOTE = "Added from the NESR Slickline CDP booklet";
+/* A certification with no role counts as required for Operators, and a missing required certification locks people out
+   of the qualified crew list. So one added for the CDP carries this role, which nobody holds: it is in force for the
+   CDP only, until an admin gives it a real role. Courses added for the CDP are marked cdp. Neither counts in the Matrix. */
+const CDP_ONLY_ROLE = "CDP only";
+const cdpOnlyCert = c => (c.roles || []).length === 1 && c.roles[0] === CDP_ONLY_ROLE;
+function cdpSeedInto(s) {
+  const has = { cert: new Set((s.certCatalog || []).map(c => c.name)), service: new Set((s.catalog || []).map(c => c.element)), training: new Set((s.trainCatalog || []).map(c => c.name)) };
+  const { steps, missing } = cdpSeedSteps((kind, name) => has[kind].has(name));
+  return {
+    cdpSteps: steps,
+    certCatalog: [...(s.certCatalog || []), ...missing.certs.map(name => ({ name, notes: CDP_ADDED_NOTE, req: [...CERT_REQ_DEFAULT], elements: [], roles: [CDP_ONLY_ROLE] }))],
+    catalog: [...(s.catalog || []), ...missing.services.map(element => ({ unit: CDP_NEW_SERVICE_UNIT[element] || "CDP Services", element, category: "Catalog Element", groups: [], validity: 12, reqPL: "", notes: CDP_ADDED_NOTE }))],
+    trainCatalog: [...(s.trainCatalog || []), ...missing.training.map(name => ({ name, notes: CDP_ADDED_NOTE, cdp: true })),
+      ...certTrainings(missing.certs.map(name => ({ name }))).filter(t => !has.training.has(t.name)).map(t => ({ ...t, cdp: true }))],
+  };
+}
 
-   Steps follow the booklet exactly: ET -> EL I -> EL II -> EL III -> EL IV,
-   the last being a Stage 2 / supervisory step with a different shape (no
-   in-house training / certification / competency tables — it is a
-   leadership and business-skills step, not a technical one).
-
-   Each step's certifications/competency lists are written here as NAMES to
-   be matched against the live certCatalog/catalog when this is wired to the
-   real engines — that reconciliation is explicitly a later step, flagged in
-   the conversation this was designed in, not assumed to already line up. */
-const CDP_STEPS_DEFAULT = [
-  {
-    key: "ET_ELI", name: "Trainee → Assistant Operator", stepLabel: "Step 1",
-    monthsFrom: 0, monthsTo: 12, totalDays: 360,
-    inHouseTraining: [
-      { name: "Orientation on the work location", days: 1 },
-      { name: "HSE Minimum and Job-related Training", days: 15 },
-      { name: "Slickline Operations / Basic Equipment", days: 3 },
-      { name: "Pressure Control Equipment (PCE) 10K / Well control", days: 5 },
-      { name: "Cranes and Mechanical Lifting Training", days: 2 },
-      { name: "Winch Operation / Depth Control / Wire", days: 3 },
-      { name: "Job Data Quality and Reporting (Job Log, WIREGUARD)", days: 1 },
-      { name: "Radiation Safety Training", days: 1 },
-      { name: "Slickline Unit, Mast and Tool String", days: 2 },
-      { name: "Well Access and Clean-out (Gauge Cutter, Drift, Bailer)", days: 3 },
-      { name: "Surveys and Diagnostics (Memory Gauges, Memory Logging)", days: 1 },
-      { name: "Flow Control (Plugs, Locks, SSSV)", days: 2 },
-      { name: "Gas Lift and Circulation (GLV, SSD)", days: 2 },
-    ],
-    certifications: [
-      { name: "Winch Operations", required: true },
-      { name: "Wire Handling and Management (Torsion and Tension Tests)", required: true },
-      { name: "Pressure Operations", required: true },
-      { name: "Well Control", required: true },
-      { name: "Crane / Mechanical Lifting Certification", required: true },
-      { name: "Data Quality and Delivery", required: true },
-      { name: "Explosives Operations", required: false },
-      { name: "Radiation Operations", required: true },
-      { name: "Pressure Operations High Pressure (15K)", required: false },
-    ],
-    competency: [
-      { element: "Plain Wire (Slickline) Conveyance", level: 2, required: true },
-      { element: "Braided Line Conveyance", level: 2, required: true },
-      { element: "Jarring Operations", level: 2, required: false },
-      { element: "Slickline Unit and Winch Control", level: 2, required: true },
-      { element: "Well Access and Clean-out", level: 2, required: true },
-      { element: "Tubing Drift and Gauge Cutter", level: 2, required: true },
-      { element: "Flow Control (Plugs, Locks, SSSV)", level: 2, required: true },
-      { element: "Gas Lift and Circulation", level: 2, required: true },
-      { element: "Surveys and Diagnostics", level: 2, required: true },
-      { element: "Perforating and Cutting", level: 2, required: false },
-      { element: "Fishing", level: 2, required: false },
-      { element: "Well Integrity", level: 2, required: false },
-    ],
-    promotion: [
-      { key: "hseMeetings", label: "Lead / present HSE meeting", target: 12, unit: "count" },
-      { key: "techPresentations", label: "Technical presentations", target: 12, unit: "count" },
-      { key: "hseTrainingPct", label: "HSE training (minimum / job-related)", target: 100, unit: "%" },
-      { key: "hseSqPct", label: "HSE/SQ reports as per objectives", target: 100, unit: "%" },
-      { key: "appraisalMin", label: "Employee appraisal", target: "C", unit: "min-rating" },
-      { key: "breakOutForms", label: "Break-out forms for target services", target: 1, unit: "count" },
-      { key: "technicalControl", label: "Step 1 technical control", target: 1, unit: "count" },
-      { key: "managerLetter", label: "Manager recommendation letter", target: 1, unit: "count" },
-    ],
-  },
-  {
-    key: "ELI_ELII", name: "Assistant Operator → Slickline Operator", stepLabel: "Step 2",
-    monthsFrom: 12, monthsTo: 24, totalDays: 360,
-    inHouseTraining: [
-      { name: "Perforating and Cutting", days: 2 },
-      { name: "Well Integrity", days: 2 },
-      { name: "Memory Data Basics (Gauges and Logging)", days: 3 },
-      { name: "Well Integrity Services", days: 3 },
-      { name: "Explosives Safety Operations Training", days: 1 },
-      { name: "Surveys and Diagnostics Advance", days: 2 },
-      { name: "Jarring Operations I (Basics)", days: 2 },
-      { name: "Plug Setting and Retrieving", days: 1 },
-      { name: "Fishing Operations I", days: 3 },
-      { name: "Failure investigation and Troubleshooting", days: 2 },
-    ],
-    certifications: [
-      { name: "Winch Operations", required: true },
-      { name: "Wire Handling and Management (Torsion and Tension Tests)", required: true },
-      { name: "Pressure Operations", required: true },
-      { name: "Well Control", required: true },
-      { name: "Crane / Mechanical Lifting Certification", required: true },
-      { name: "Data Quality and Delivery", required: true },
-      { name: "Explosives Operations", required: true },   // now required (was optional at Step 1)
-      { name: "Radiation Operation", required: true },
-      { name: "Pressure Operations High Pressure (15K)", required: false },
-    ],
-    competency: [
-      { element: "Plain Wire (Slickline) Conveyance", level: 3, required: true },
-      { element: "Braided Line Conveyance", level: 3, required: true },
-      { element: "Jarring Operations", level: 2, required: false },
-      { element: "Slickline Unit and Winch Control", level: 3, required: true },
-      { element: "Well Access and Clean-out", level: 3, required: true },
-      { element: "Tubing Drift and Gauge Cutter", level: 3, required: true },
-      { element: "Flow Control (Plugs, Locks, SSSV)", level: 3, required: true },
-      { element: "Gas Lift and Circulation", level: 3, required: true },
-      { element: "Surveys and Diagnostics", level: 2, required: true },
-      { element: "Perforating and Cutting", level: 2, required: true },
-      { element: "Fishing", level: 2, required: true },
-      { element: "Well Integrity", level: 2, required: false },
-    ],
-    promotion: [
-      { key: "hseMeetings", label: "Lead / present HSE meeting", target: 6, unit: "count" },
-      { key: "techPresentations", label: "Technical presentations", target: 6, unit: "count" },
-      { key: "hseTrainingPct", label: "HSE training (minimum / job-related)", target: 100, unit: "%" },
-      { key: "hseSqPct", label: "HSE/SQ reports as per objectives", target: 100, unit: "%" },
-      { key: "appraisalMin", label: "Employee appraisal", target: "C", unit: "min-rating" },
-      { key: "locationProject", label: "Location project", target: 1, unit: "count" },
-      { key: "technicalControl", label: "Step 2 technical and location controls", target: 1, unit: "count" },
-      { key: "managerLetter", label: "Manager recommendation letter", target: 1, unit: "count" },
-    ],
-  },
-  {
-    key: "ELII_ELIII", name: "Slickline Operator → Slickline Supervisor", stepLabel: "Step 3",
-    monthsFrom: 24, monthsTo: 36, totalDays: 360,
-    inHouseTraining: [
-      { name: "Advance Perforating and Cutting Course", days: 3 },
-      { name: "Advance Fishing and Troubleshooting", days: 3 },
-      { name: "Pressure Control Equipment (PCE) 15K (optional)", days: 3 },
-      { name: "Jarring Operations Advance", days: 3 },
-      // Table 3-3a's row 5 was blank in the source booklet itself — not an
-      // extraction error here, faithfully omitted rather than invented.
-      { name: "Fishing Operations Advance", days: 3 },
-    ],
-    certifications: [
-      { name: "Winch Operations", required: true },
-      { name: "Wire Handling and Management (Torsion and Tension Tests)", required: true },
-      { name: "Pressure Operations", required: true },
-      { name: "Well Control", required: true },
-      { name: "Crane / Mechanical Lifting Certification", required: true },
-      { name: "Data Quality and Delivery", required: true },
-      { name: "Explosives Operations", required: true },
-      { name: "Radiation Operations", required: true },
-      { name: "Pressure Operations High Pressure (15K)", required: false },
-    ],
-    competency: [
-      { element: "Plain Wire (Slickline) Conveyance", level: 3, required: true },
-      { element: "Braided Line Conveyance", level: 3, required: true },
-      { element: "Jarring Operations", level: 3, required: true },
-      { element: "Slickline Unit and Winch Control", level: 3, required: true },
-      { element: "Well Access and Clean-out", level: 3, required: true },
-      { element: "Tubing Drift and Gauge Cutter", level: 3, required: true },
-      { element: "Flow Control (Plugs, Locks, SSSV)", level: 3, required: true },
-      { element: "Gas Lift and Circulation", level: 3, required: true },
-      { element: "Surveys and Diagnostics", level: 3, required: true },
-      { element: "Perforating and Cutting", level: 3, required: true },
-      { element: "Fishing", level: 3, required: true },
-      { element: "Well Integrity", level: 3, required: true },
-    ],
-    promotion: [
-      { key: "hseMeetings", label: "Lead / present HSE meeting", target: 4, unit: "count" },
-      { key: "techPresentations", label: "Technical presentations", target: 4, unit: "count" },
-      { key: "hseTrainingPct", label: "HSE training (minimum / job-related)", target: 100, unit: "%" },
-      { key: "hseSqPct", label: "HSE/SQ reports as per objectives", target: 100, unit: "%" },
-      { key: "appraisalMin", label: "Employee appraisal", target: "C", unit: "min-rating" },
-      { key: "locationProject", label: "Location project", target: 1, unit: "count" },
-      { key: "technicalControl", label: "Step 3 technical and location controls", target: 1, unit: "count" },
-      { key: "managerLetter", label: "Manager recommendation letter", target: 1, unit: "count" },
-    ],
-  },
-  {
-    key: "ELIII_ELIV", name: "Slickline Supervisor → Senior Supervisor", stepLabel: "Step 4 (Stage 2)",
-    monthsFrom: 36, monthsTo: 48, totalDays: null,
-    // Deliberately empty — Step 4 is a leadership/business-skills step, not a
-    // technical one. The booklet itself has no in-house training,
-    // certification, or competency tables for it (consolidation of Steps 1-3
-    // is expected instead), so nothing is invented here to fill the shape.
-    inHouseTraining: [],
-    certifications: [],
-    competency: [],
-    promotion: [
-      { key: "hseTrainingPct", label: "HSE training (minimum / job-related)", target: 100, unit: "%" },
-      { key: "hseSqPct", label: "HSE/SQ reports as per objectives", target: 100, unit: "%" },
-      { key: "appraisalMin", label: "Employee appraisal", target: "B", unit: "min-rating" },   // higher bar than Steps 1-3
-      { key: "tenderParticipation", label: "Tender participation (finance)", target: 1, unit: "count" },
-      { key: "clientSupportDays", label: "Client support role", target: 90, unit: "days" },
-      { key: "supervisoryDays", label: "Supervisory role", target: 180, unit: "days" },
-      { key: "countryProject", label: "Country project", target: 1, unit: "count" },
-      { key: "technicalControl", label: "Step 4 technical and country controls", target: 1, unit: "count" },
-      { key: "managerLetter", label: "Manager recommendation letter", target: 1, unit: "count" },
-    ],
-  },
-];
-
-/* ============================================================================
-   CDP linking — connecting the booklet's requirement names to the real
-   certification/proficiency/training engines
-   ============================================================================
-   Two ways a requirement can resolve to a real catalog entry:
-   1. AUTOMATIC — the requirement's own booklet name matches a catalog entry
-      exactly. Kept as a convenience default, not the primary path.
-   2. EXPLICIT — an admin has picked a specific catalog entry via the "Link"
-      control in Administration -> Catalog -> CDP Steps, stored as
-      requirement.linkedName. This takes priority over the automatic match,
-      because it's how a booklet requirement gets connected to an EXISTING
-      catalog entry that's worded differently — "Explosives Operations"
-      (booklet) linked to "Explosives Certification" (your catalog) — without
-      needing to rename anything or create a near-duplicate entry.
-   No fuzzy matching anywhere in either path — a wrong automatic guess is a
-   worse failure than an honest "not linked yet", so both paths are exact
-   string equality, one automatic and one admin-chosen. */
+/* Linking — a booklet item resolves to a catalog entry by its explicit link (Catalog › CDP Steps), else by its own
+   name. Exact names only: a wrong guess is worse than an honest "not linked". */
 const cdpFindCert = (state, name) => (state.certCatalog || []).find(c => c.name === name) || null;
 const cdpFindElement = (state, name) => (state.catalog || []).find(c => c.element === name) || null;
 const cdpFindTraining = (state, name) => (state.trainCatalog || []).find(c => c.name === name) || null;
-
-// The name actually used to resolve a requirement: the explicit admin link
-// if one is set, otherwise the booklet's own wording.
 const cdpResolvedName = (req, bookletField) => req.linkedName || req[bookletField];
-
-function cdpCertLinkStatus(state, empId, certReq) {
-  const resolvedName = cdpResolvedName(certReq, "name");
-  const cert = cdpFindCert(state, resolvedName);
-  if (!cert) return { linked: false, code: null, displayName: resolvedName };
-  const st = computeCertStatus(state, empId, cert);
-  return { linked: true, code: certStatusCode(st), cert, displayName: cert.name };
-}
-function cdpCompetencyLinkStatus(state, d, empId, compReq) {
-  const resolvedName = cdpResolvedName(compReq, "element");
-  const el = cdpFindElement(state, resolvedName);
-  if (!el) return { linked: false, level: null, met: false, displayName: resolvedName };
-  const level = d.maxProfOrNull ? d.maxProfOrNull(empId, resolvedName) : null;
-  const effLevel = level == null ? 0 : level;
-  return { linked: true, level: effLevel, met: effLevel >= compReq.level, displayName: el.element };
-}
-function cdpTrainingLinkStatus(state, trainReq) {
-  const resolvedName = cdpResolvedName(trainReq, "name");
-  const t = cdpFindTraining(state, resolvedName);
-  return t ? { linked: true, displayName: t.name } : { linked: false, displayName: resolvedName };
-}
-
-/* Reconciliation — per step, how many of its requirements resolve to a real
-   catalog entry (automatically or via an explicit link) vs. still need one.
-   Used by the "Catalog link status" panel. */
 function cdpReconcileStep(state, step) {
   const certs = step.certifications.map(c => { const cert = cdpFindCert(state, cdpResolvedName(c, "name")); return { ...c, found: !!cert, displayName: cert ? cert.name : cdpResolvedName(c, "name") }; });
   const elements = step.competency.map(c => { const el = cdpFindElement(state, cdpResolvedName(c, "element")); return { ...c, found: !!el, displayName: el ? el.element : cdpResolvedName(c, "element") }; });
-  const training = step.inHouseTraining.map(t => { const link = cdpTrainingLinkStatus(state, t); return { ...t, found: link.linked, displayName: link.displayName }; });
+  const training = step.inHouseTraining.map(t => { const tr = cdpFindTraining(state, cdpResolvedName(t, "name")); return { ...t, found: !!tr, displayName: tr ? tr.name : cdpResolvedName(t, "name") }; });
   return {
     certs, elements, training,
     certsFound: certs.filter(c => c.found).length, certsTotal: certs.length,
@@ -759,123 +552,84 @@ function cdpReconcileStep(state, step) {
     trainingFound: training.filter(t => t.found).length, trainingTotal: training.length,
   };
 }
-
-/* Mutations — link/unlink, add, remove a single requirement row within one
-   step's one category. All immutable, all keyed by stepKey + index so the
-   UI never needs to touch the array shape directly. */
 function cdpSetLink(set, stepKey, category, idx, linkedName) {
   set(s => ({ ...s, cdpSteps: (s.cdpSteps || []).map(st => st.key !== stepKey ? st : {
     ...st, [category]: st[category].map((item, i) => i !== idx ? item : { ...item, linkedName: linkedName || undefined }),
   }) }));
 }
 function cdpAddRequirement(set, stepKey, category, newItem) {
-  set(s => ({ ...s, cdpSteps: (s.cdpSteps || []).map(st => st.key !== stepKey ? st : {
-    ...st, [category]: [...st[category], newItem],
-  }) }));
+  set(s => ({ ...s, cdpSteps: (s.cdpSteps || []).map(st => st.key !== stepKey ? st : { ...st, [category]: [...st[category], newItem] }) }));
 }
 function cdpRemoveRequirement(set, stepKey, category, idx) {
-  set(s => ({ ...s, cdpSteps: (s.cdpSteps || []).map(st => st.key !== stepKey ? st : {
-    ...st, [category]: st[category].filter((_, i) => i !== idx),
-  }) }));
+  set(s => ({ ...s, cdpSteps: (s.cdpSteps || []).map(st => st.key !== stepKey ? st : { ...st, [category]: st[category].filter((_, i) => i !== idx) }) }));
 }
 
-
-/* ============================================================================
-   CDP employee progress — the per-employee record and its status computation
-   ============================================================================
-   state.cdpProgress: one row per tracked employee — { empId, stepKey,
-   stepStart, values, inHouseDone, notes }. "values" is a flat { [promotionKey]:
-   value } bag rather than fixed named fields, because Step 4's promotion
-   list has entirely different keys (tenderParticipation, clientSupportDays,
-   supervisoryDays...) from Steps 1-3 (hseMeetings, techPresentations...) —
-   a fixed schema would force awkward unused fields per step. "inHouseDone"
-   is a { [moduleName]: boolean } map, since in-house training modules have
-   no engine to link to (unlike certifications/competency) and stay a plain
-   manual checklist, same reasoning as promotion values.
-
-   ASSUMPTION FLAGGED: the booklet references "min rated C" / "min rated B"
-   appraisal thresholds but never shows the full rating scale anywhere in the
-   document. CDP_RATING_ORDER below is a reasonable standard 4-tier guess
-   (D worst - A best), not confirmed against a real NESR appraisal scale —
-   this should be corrected to match whatever scale HR actually uses before
-   this gates any real promotion decision. */
-const CDP_RATING_ORDER = ["D", "C", "B", "A"];
-const cdpRatingMeets = (actual, minRequired) => {
-  if (!actual) return false;
-  const ai = CDP_RATING_ORDER.indexOf(actual), mi = CDP_RATING_ORDER.indexOf(minRequired);
-  return ai >= 0 && mi >= 0 && ai >= mi;
-};
-
-const cdpFindProgress = (state, empId) => (state.cdpProgress || []).find(r => r.empId === empId) || null;
-const cdpFindStep = (state, stepKey) => (state.cdpSteps || []).find(s => s.key === stepKey) || null;
-
-/* L.step (the employee record's own CDP step field, already editable in
-   Administration -> Employees) and cdpSteps are both ordered Step 1-4 —
-   position-matched here rather than string-matched on wording, which is
-   more robust if either list's exact phrasing ever changes. "Management
-   Development" (L.step's 5th value, beyond Step 4) has no corresponding
-   entry in cdpSteps on purpose — that stage is past the CDP steps this
-   booklet covers, not a gap in the mapping. */
-const cdpStepKeyFromEmployeeStep = (state, employeeStepLabel) => {
-  const idx = (L.step || []).indexOf(employeeStepLabel);
-  if (idx < 0 || idx >= (state.cdpSteps || []).length) return null;
-  return state.cdpSteps[idx].key;
-};
-
-/* The full computed picture for one employee: every requirement in every
-   category, whether it's met, and an overall readiness verdict. Read-only —
-   this never writes anything; it only reads the linked engines plus
-   whatever manual values have been entered. Step and step-start date come
-   from the employee's own record (state.employees), not a separately
-   tracked value — one source of truth, matching how the rest of the app
-   already treats an employee's CDP step as their own field. */
-function cdpEmployeeStatus(state, d, empId) {
-  const emp = (state.employees || []).find(e => e.id === empId);
-  if (!emp) return null;
-  const progress = cdpFindProgress(state, empId);
-  const stepKey = cdpStepKeyFromEmployeeStep(state, emp.step);
-  const step = stepKey ? cdpFindStep(state, stepKey) : null;
-  if (!step) return { emp, progress, step: null, monthsIn: null, certs: [], competency: [], inHouse: [], promotion: [], ready: false };
-
-  const monthsIn = emp.stepStart ? monthsBetween(parseD(emp.stepStart) || today(), today()) : null;
-  const values = progress?.values || {};
-  const inHouseDone = progress?.inHouseDone || {};
-
-  const certs = step.certifications.map(c => {
-    const link = cdpCertLinkStatus(state, empId, c);
-    const met = link.linked && link.code === 3;
-    return { ...c, ...link, met };
+/* A person's track, step and full status. */
+const cdpTrackForEmp = e => cdpTrackOf(e?.track, e?.position);
+const cdpStepForEmp = (state, e) => cdpFindBookletStep(state.cdpSteps || [], cdpTrackForEmp(e), cdpStepNum(e?.step));
+const cdpISO = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+const cdpDate = iso => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? fmtD(iso.slice(0, 10)) : iso || "—");
+function cdpPersonStatus(state, d, emp) {
+  const step = cdpStepForEmp(state, emp);
+  if (!step) return null;
+  const empId = emp.id;
+  const elements = new Set((state.catalog || []).map(c => c.element));
+  const courses = new Set((state.trainCatalog || []).map(c => c.name));
+  const svcByNorm = new Map((state.services || []).map(s => [normalizeServiceName(s.name), s]));
+  /* A job logged against a service counts for each element that service covers, as it does for proficiency. */
+  const jobs = [];
+  (state.experience || []).forEach(x => {
+    if (x.empId !== empId || x.successful !== "Yes") return;
+    const els = x.element ? [x.element] : x.service ? ((svcByNorm.get(normalizeServiceName(x.service)) || {}).elements || []) : [];
+    els.forEach(element => jobs.push({ job: x.job, date: x.date, element, role: x.role, validation: x.validation }));
   });
-  const competency = step.competency.map(c => {
-    const link = cdpCompetencyLinkStatus(state, d, empId, c);
-    return { ...c, ...link, met: link.linked && link.met };
+  return cdpStatus({
+    step, stepStart: emp.stepStart || null, today: cdpISO(today()),
+    progress: (state.cdpProgress || []).find(r => r.empId === empId) || null,
+    cert: name => {
+      const c = cdpFindCert(state, name);
+      if (!c) return null;
+      const st = computeCertStatus(state, empId, c);
+      const engine = certStatusCode(st);            // 3 valid, 2 expiring soon, 1 in progress, 0 not done or expired
+      const record = (state.certs || []).reduce((m, r) => (r.empId === empId && r.cert === name ? Math.max(m, certStatus(r) ?? 0) : m), 0); // 3 valid, 2 expiring, 1 expired
+      const met = engine >= 2 || record >= 2;
+      return { met, detail: met ? (engine === 3 || record === 3 ? "Valid" : "Expires within 2 months") : record === 1 || st.expired ? "Expired" : engine === 1 ? "In progress" : "Not done" };
+    },
+    level: name => (elements.has(name) ? (d.maxProfOrNull(empId, name) ?? 0) : undefined),
+    trainingPass: name => {
+      if (!courses.has(name)) return undefined;
+      const passes = (state.training || []).filter(r => r.empId === empId && r.course === name && r.result === "Pass");
+      if (!passes.length) return "";
+      const dates = passes.map(r => r.endDate || r.startDate || "").filter(Boolean).sort();
+      return dates.length ? fmtD(dates[dates.length - 1]) : "(no date)";
+    },
+    jobs,
+    assessments: (state.assessments || []).filter(a => a.empId === empId),
+    reviews: (state.cdpReviews || []).filter(r => r.empId === empId),
   });
-  const inHouse = step.inHouseTraining.map(t => ({ ...t, met: !!inHouseDone[t.name] }));
-
-  const promotion = step.promotion.map(p => {
-    const v = values[p.key];
-    let met = false;
-    if (p.unit === "min-rating") met = cdpRatingMeets(v, p.target);
-    else met = (typeof v === "number" ? v : parseFloat(v) || 0) >= p.target;
-    return { ...p, value: v, met };
-  });
-
-  const allRequiredMet = arr => arr.filter(x => x.required !== false).every(x => x.met);
-  const ready = allRequiredMet(certs) && allRequiredMet(competency) && inHouse.every(x => x.met) && promotion.every(x => x.met);
-
-  return { emp, progress, step, monthsIn, certs, competency, inHouse, promotion, ready };
 }
-
-
-const CDP_REF = [
-  { req: "Qualifications (Proficiency L3)", s1: "Slickline Unit and Winch Control; Basic Equipment; PCE 10K / Crane Ops; Wire Handling and Testing; Tool String; Well Access and Clean-out", s2: "Flow Control (Plugs, Locks, SSSV); Gas Lift and Circulation; Surveys and Diagnostics; Jarring; Radiation; Explosives", s3: "PCE 15K; Perforating and Cutting; Fishing; Well Integrity; Mentor 1 Trainee (full cycle)", s4: "Consolidation of Step 1-3 scope" },
-  { req: "Technical Courses", s1: "Slickline Ops / Unit, Mast and Tool String / Troubleshooting; PCE 10K / Crane Ops", s2: "Jarring and Fishing; Plug Setting and Retrieving; Memory Gauges and Logging", s3: "PCE 15K; Advance Fishing and Troubleshooting; Advance Perforating and Cutting", s4: "Step 1 scope + refreshers" },
-  { req: "QHSE and SD", s1: "Processes Review / QHSE Plan", s2: "Processes Review / QHSE Plan", s3: "Processes Review / QHSE Plan", s4: "Processes Review / QHSE Plan" },
-  { req: "Technical Control", s1: "Location FSM / SQC", s2: "Region SME / Tech Manager", s3: "Region SME / Tech Manager", s4: "Location FSM / SQC" },
-  { req: "Projects", s1: "Break Out (Well Access + Flow Control)", s2: "Local / Country", s3: "Country / Corporate", s4: "Break Out (Well Access + Flow Control)" },
-  { req: "Appraisal", s1: "Minimum Meet Expectations", s2: "Minimum Meet Expectations", s3: "Minimum Exceed Expectations", s4: "Minimum Meet Expectations" },
-];
-const CDP_CHECKS = ["Qualifications complete","Technical courses done","QHSE & SD done","Technical control passed","Project(s) delivered","Appraisal met","HSE certs 100% valid"];
+/* Everyone on a CDP step (Steps 1 to 4) with their status. Inside SLK Ops, only people with a SLK Ops user; a role that
+   cannot approve sees only its own file there, since the files hold appraisals (everyone: for a count only). */
+function useCdpPeople(state, d, everyone) {
+  const { hostManaged, linkedIds, can, ownId } = usePerm();
+  const ownOnly = hostManaged && !can.approve && !everyone;
+  return useMemo(() => (state.employees || [])
+    .filter(e => e.id && e.status === "Active" && cdpStepNum(e.step) && (!ownOnly || String(e.id).toLowerCase() === ownId) && (!hostManaged || !linkedIds || linkedIds.has(String(e.id).toLowerCase())))
+    .map(e => ({ emp: e, status: cdpPersonStatus(state, d, e) }))
+    .filter(x => x.status)
+    .sort((a, b) => (a.emp.name || a.emp.id).localeCompare(b.emp.name || b.emp.id)), [state, d, hostManaged, linkedIds, ownOnly, ownId]);
+}
+/* Change one person's CDP record, creating it on the first change. */
+function cdpPatchProgress(set, empId, fn) {
+  set(s => {
+    const arr = [...(s.cdpProgress || [])];
+    let j = arr.findIndex(r => r.empId === empId);
+    if (j < 0) { arr.push({ empId, values: {}, inHouseDone: {}, targets: {}, exemptions: {} }); j = arr.length - 1; }
+    arr[j] = fn(arr[j]);
+    return { ...s, cdpProgress: arr };
+  });
+}
+const CDP_VERDICT_TONE = { "Ready for promotion": C.s3, "Requirements met": C.sBlue, "Time served": C.amber, "In progress": C.dim };
 
 /* ---------------- date + status helpers (exact port of workbook formulas) ---------------- */
 const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
@@ -1110,7 +864,7 @@ function slkSeedState(seed) {
    6z.75: every active SLK Ops user is a Competency user and the grade sets the CDP step. Once the register's own
    details were brought into Users & Roles (adopted), Users & Roles owns every one of these fields, blanks too, and the
    register only shows them; before that, a blank in Users & Roles keeps what the register has. */
-const SLK_FIELDS = [["name","name"],["email","email"],["country","country"],["position","position"],["segment","segment"],["location","location"],["hire_date","hire"],["step","step"],["step_start","stepStart"],["mentor","mentor"],["status","status"],["notes","notes"]];
+const SLK_FIELDS = [["name","name"],["email","email"],["country","country"],["position","position"],["segment","segment"],["location","location"],["hire_date","hire"],["step","step"],["track","track"],["step_start","stepStart"],["mentor","mentor"],["status","status"],["notes","notes"]];
 function syncSlkPeople(s, people, adopted) {
   let changed = false;
   const emps = [...(s.employees || [])];
@@ -1151,7 +905,8 @@ const AUDIT_CAP = 4000;                            // rolled at this size; expor
    plain-text credentials into a record every user can read. */
 const AUDIT_SPECS = [
   { coll:"employees",         label:"Employee",           key:r => r.id,
-    fields:["name","email","country","location","position","grade","segment","status","role","step","stepStart","mentor"] },
+    fields:["name","email","country","location","position","grade","segment","status","role","step","track","stepStart","mentor"] },
+  { coll:"cdpReviews",        label:"CDP review",         key:r => r.id, fields:["empId","date","type","reviewer","rating","gaps","actions"] },
   { coll:"assessments",       label:"Assessment",         key:r => [r.empId, r.element, r.level, r.date].join(" / "),
     fields:["result","assessor","level","date","notes"] },
   { coll:"experience",        label:"Job exposure",       key:r => [r.empId, r.element, r.job || "-", r.date].join(" / "),
@@ -1428,8 +1183,8 @@ function deriveState(state) {
     const maxTrain = (empId, course) => state.training.reduce((m, r) => { if (r.empId !== empId || r.course !== course) return m; const s = trainingStatus(r); return s > m ? s : m; }, 0);
     const maxCert = (empId, cert) => state.certs.reduce((m, r) => { if (r.empId !== empId || r.cert !== cert) return m; const s = certStatus(r); return s > m ? s : m; }, 0);
 
-    const trainNames = (state.trainCatalog || []).map(r => r.name).filter(Boolean);
-    const certNames = (state.certCatalog || []).map(r => r.name).filter(Boolean);
+    const trainNames = (state.trainCatalog || []).filter(r => !r.cdp).map(r => r.name).filter(Boolean);
+    const certNames = (state.certCatalog || []).filter(c => !cdpOnlyCert(c)).map(r => r.name).filter(Boolean);
     const matrix = state.employees.filter(e => e.id).map(e => {
       const tr = trainNames.map(c => maxTrain(e.id, c));
       const ce = certNames.map(c => maxCert(e.id, c));
@@ -1437,17 +1192,6 @@ function deriveState(state) {
       const ad = ADV.map(c => maxProf(e.id, c));
       const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length / 3 : null;
       return { emp: e, tr, ce, co, ad, pTr: avg(tr), pCe: avg(ce), pCo: avg(co), pAd: avg(ad) };
-    });
-
-    const cdp = state.cdp.map(row => {
-      const e = empById[row.empId];
-      const start = e ? parseD(e.stepStart) : null;
-      const months = start ? monthsBetween(start, t0) : null;
-      const minM = e?.step === "Step 4 (SV > SSV)" ? 18 : 12;
-      const timeOK = months === null ? null : months >= minM;
-      const allChecks = CDP_CHECKS.every(c => row.checks?.[c] === "Yes");
-      const ready = timeOK && allChecks;
-      return { ...row, emp: e, months, minM, timeOK, ready };
     });
 
     const crewRows = (state.crew.rows || []).map(r => {
@@ -1468,9 +1212,8 @@ function deriveState(state) {
 
     const expiringCerts = state.certs.filter(r => [1, 2].includes(certStatus(r))).length;
     const atRisk = prof.filter(p => p.retention.startsWith("AT RISK") || p.retention.startsWith("EXPIRED")).length;
-    const ready = cdp.filter(c => c.ready).length;
 
-    return { empById, catByEl, prof, matrix, cdp, crewRows, expiringCerts, atRisk, ready, maxProf, maxProfOrNull, trainNames, certNames };
+    return { empById, catByEl, prof, matrix, crewRows, expiringCerts, atRisk, maxProf, maxProfOrNull, trainNames, certNames };
   })();
 }
 
@@ -1572,6 +1315,7 @@ function ChartCard({ title, sub, children, grow }) {
 function Dashboard({ state: rawState, d: rawD }) {
   const { user } = usePerm();
   const t0 = today();
+  const cdpReady = useCdpPeople(rawState, rawD, true).filter(x => x.status.ready).length;
   /* Country / location scope. Filtering happens once, here: every employee-linked
      collection (training, experience, assessments, certs, exam results) is narrowed to
      the matching people, and `state`/`d` are then used by every metric and chart below
@@ -1887,7 +1631,7 @@ function Dashboard({ state: rawState, d: rawD }) {
       <Grp label="Workforce & readiness" />
       <KPI label="Active employees" value={active} />
       <KPI label="Team competency index" value={competencyIndex === null ? "—" : competencyIndex + "%"} tone={competencyIndex >= 70 ? C.s3 : competencyIndex >= 40 ? C.s2 : C.s1} />
-      <KPI label="Ready for promotion" value={d.ready} tone={C.s3} />
+      <KPI label="Ready for promotion (CDP)" value={cdpReady} tone={C.s3} />
       <KPI label="No proficiency yet" value={untracked} tone={untracked ? C.s2 : C.s3} />
       <KPI label="Fully certified" value={activeEmps.length ? `${peopleFullyCertified} / ${activeEmps.length}` : "—"} tone={peopleFullyCertified === activeEmps.length && activeEmps.length ? C.s3 : C.s2} />
       <KPI label="Proficiency at risk" value={d.atRisk} tone={d.atRisk ? C.s1 : C.s3} />
@@ -2148,17 +1892,17 @@ function RegisterFromSlk({ state, set, linkedIds }) {
     <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{e.name}{!inSlk && <span style={{ marginLeft:6, fontSize:11, color:C.amber || C.dim }}>not in SLK Ops</span>}</td>
     <td style={ui.td}>{cell(e.country)}</td><td style={ui.td}>{cell(e.location)}</td>
     <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{cell(e.position)}</td><td style={ui.td}>{e.grade ? `G${e.grade}` : cell("")}</td>
-    <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{cell(e.step)}</td><td style={{ ...ui.td, whiteSpace:"nowrap" }}>{e.stepStart ? fmtD(e.stepStart) : cell("")}</td>
+    <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{cell(e.step)}</td><td style={{ ...ui.td, whiteSpace:"nowrap" }}>{cdpStepNum(e.step) ? cdpTrackLabel(cdpTrackForEmp(e)) : cell("")}</td><td style={{ ...ui.td, whiteSpace:"nowrap" }}>{e.stepStart ? fmtD(e.stepStart) : cell("")}</td>
     <td style={ui.td}>{cell(e.mentor)}</td><td style={ui.td}>{cell(e.status)}</td><td style={ui.td}>{cell(e.role)}</td>
     <td style={{ ...ui.td, minWidth:160 }}>{cell(e.notes)}</td>
   </tr>;
-  const head = <thead><tr>{["Employee ID","Name","Country","Location","Position","Grade","CDP step","Step start","Mentor","Status","Role","Notes"].map(h => <th key={h} style={ui.th}>{h}</th>)}</tr></thead>;
+  const head = <thead><tr>{["Employee ID","Name","Country","Location","Position","Grade","CDP step","CDP track","Step start","Mentor","Status","Role","Notes"].map(h => <th key={h} style={ui.th}>{h}</th>)}</tr></thead>;
   return <>
-    <Section title="Employee register" sub="Kept in SLK Operations Hub › Administration › Users & Roles (Users, and the Competency & CDP tab). Every active SLK Ops user is here. Their grade sets the CDP step: G6 Step 1, G7 Step 2, G8 Step 3, G9 Step 4, G10 and above Management Development. Change people there; this list follows the next time Competency opens."
+    <Section title="Employee register" sub="Kept in SLK Operations Hub › Administration › Users & Roles (Users, and the Competency & CDP tab). Every active SLK Ops user is here. Their grade sets the CDP step: G6 Step 1, G7 Step 2, G8 Step 3, G9 Step 4, G10 and above Management Development; their CDP track (Operator or Field Specialist) picks the booklet. Change people there; this list follows the next time Competency opens."
       actions={<ImportCDPTracker state={state} set={set} cdpOnly />}>
       <Scroll><table className="nesr-table" style={{ borderCollapse:"separate", borderSpacing:0, width:"100%", minWidth:1400 }}>
         {head}<tbody>{linked.map(e => row(e, true))}
-        {linked.length === 0 && <tr><td style={ui.td} colSpan={12}>Nobody yet. People appear here from SLK Ops Users & Roles.</td></tr>}</tbody>
+        {linked.length === 0 && <tr><td style={ui.td} colSpan={13}>Nobody yet. People appear here from SLK Ops Users & Roles.</td></tr>}</tbody>
       </table></Scroll>
     </Section>
     {others.length > 0 && <Section title={`In the register but not in SLK Ops (${others.length})`} sub="These entries have no SLK Ops user, so they are not kept up to date. Their records stay. An admin reviews them in SLK Ops › Users & Roles › Competency & CDP.">
@@ -2611,11 +2355,11 @@ function Catalog({ state, set }) {
   </>;
   if (catTab === "CDP Steps") return <>
     <CatPills tab={catTab} setTab={setCatTab} subs={CAT_SUBS} />
-    <Section title="NESR Career Development Plan — reference" sub="Adapted for slickline crews from the CDP Booklet (Field Engineer). Certifications and service-competency targets are linked to the live Certifications and Elements catalogs by exact name — anything shown as Not linked below doesn't exist under that exact name yet, so it can't gate anything automatically until it does. Use Create missing to add it, or rename an existing catalog entry to match the booklet's wording exactly (no fuzzy matching is used, on purpose — a wrong guess is worse than an honest gap).">
+    <Section title="NESR Career Development Plan — steps and links" sub="The eight steps of the two slickline booklets (Operator and Field Specialist). Each booklet item links to a Training course, Certification or Element in the catalog; pick another entry to change a link. Items with no entry under their booklet name show as not linked and stay open until linked or created here.">
       {(state.cdpSteps || []).map(step => { const rec = cdpReconcileStep(state, step); const missingCerts = rec.certs.filter(c => !c.found); const missingEls = rec.elements.filter(c => !c.found);
       return <div key={step.key} style={{ border:`1px solid ${C.line}`, borderRadius:8, marginBottom:16, overflow:"hidden" }}>
         <div style={{ background:C.chrome, color:"#fff", padding:"10px 14px" }}>
-          <div style={{ fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700, fontSize:15, letterSpacing:"0.04em", textTransform:"uppercase" }}>{step.stepLabel} — {step.name}</div>
+          <div style={{ fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700, fontSize:15, letterSpacing:"0.04em", textTransform:"uppercase" }}>{step.track ? `${cdpTrackLabel(step.track)} · ` : ""}{step.stepLabel} — {step.name}</div>
           <div style={{ fontSize:11.5, color:"#B9C4BC", marginTop:2 }}>
             {step.monthsFrom}–{step.monthsTo} months{step.totalDays ? ` · ${step.totalDays} days` : ""}
           </div>
@@ -2626,7 +2370,7 @@ function Catalog({ state, set }) {
             {(missingCerts.length + missingEls.length) > 0 && <>
               {" "}<Btn small need="admin" onClick={() => set(s => ({
                 ...s,
-                certCatalog: [...s.certCatalog, ...missingCerts.map(c => ({ name: c.name, notes: `Auto-created from CDP ${step.stepLabel} reconciliation`, req: [...CERT_REQ_DEFAULT], elements: [], roles: [...CERT_DEFAULT_ROLES] }))],
+                certCatalog: [...s.certCatalog, ...missingCerts.map(c => ({ name: c.name, notes: `Auto-created from CDP ${step.stepLabel} reconciliation`, req: [...CERT_REQ_DEFAULT], elements: [], roles: [CDP_ONLY_ROLE] }))],
                 catalog: [...s.catalog, ...missingEls.map(c => ({ unit: "CDP Services", element: c.element, category: "Catalog Element", group: "", validity: 12, reqPL: "", notes: `Auto-created from CDP ${step.stepLabel} reconciliation` }))],
               }))}>Create {missingCerts.length + missingEls.length} missing catalog entr{(missingCerts.length + missingEls.length) === 1 ? "y" : "ies"}</Btn>
             </>}
@@ -2692,7 +2436,7 @@ function Catalog({ state, set }) {
             {step.promotion.map(p => <tr key={p.key}>
               <td style={ui.td}>{p.label}</td>
               <td style={{ ...ui.td, fontFamily:"'IBM Plex Mono', monospace", fontWeight:600, whiteSpace:"nowrap" }}>
-                {p.unit === "%" ? `${p.target}%` : p.unit === "min-rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target}
+                {p.unit === "%" ? `${p.target}%` : p.unit === "rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target}
               </td>
             </tr>)}
           </T></Scroll>
@@ -3917,106 +3661,407 @@ function MatrixView({ state, d, recalc }) {
 }
 
 /* ============================================================================
-   CdpProgressSection — the booklet-based tracker, additive alongside the
-   original generic CDP tracker above it in the same tab. Nothing here
-   touches state.cdp / CDP_CHECKS / CDP_REF; this reads/writes only
-   state.cdpProgress. See the increment history in this app's build
-   conversation for why the two trackers coexist rather than one replacing
-   the other outright. */
-function CdpProgressSection({ state, set, d }) {
-  const [openId, setOpenId] = useState(null);
-  const { hostManaged, linkedIds } = usePerm();
-  const tracked = state.cdpProgress || [];
-  /* 6z.75: the grade sets the CDP step, so every active employee on Steps 1-4 is listed without tracking them by hand
-     (inside SLK Ops, only people linked to a SLK Ops user). Their row is saved the first time something is entered. */
-  const onPath = new Set(L.step.slice(0, 4));
-  const trackedIds = new Set(tracked.map(r => r.empId).filter(Boolean));
-  const auto = state.employees
-    .filter(e => e.id && e.status === "Active" && onPath.has(e.step) && !trackedIds.has(e.id) && (!hostManaged || !linkedIds || linkedIds.has(String(e.id).toLowerCase())))
-    .map(e => ({ empId: e.id, values:{}, inHouseDone:{}, auto: true }));
-  const progress = [...tracked, ...auto];
-  const withRow = (i, fn) => set(s => {
-    const arr = [...(s.cdpProgress || [])];
-    const row = progress[i];
-    let j = row?.auto ? arr.findIndex(r => r.empId === row.empId) : i;
-    if (j < 0) { arr.push({ empId: row.empId, values:{}, inHouseDone:{} }); j = arr.length - 1; }
-    arr[j] = fn(arr[j]);
-    return { ...s, cdpProgress: arr };
-  });
-  const addRow = () => set(s => ({ ...s, cdpProgress: [...(s.cdpProgress || []), { empId:"", values:{}, inHouseDone:{} }] }));
-  const patchRow = (i, patch) => withRow(i, r => ({ ...r, ...patch }));
-  const setValue = (i, key, v) => withRow(i, r => ({ ...r, values: { ...(r.values || {}), [key]: v } }));
-  const toggleInHouse = (i, name) => withRow(i, r => { const cur = r.inHouseDone || {}; return { ...r, inHouseDone: { ...cur, [name]: !cur[name] } }; });
-  const delRow = i => set(s => ({ ...s, cdpProgress: (s.cdpProgress || []).filter((_, j) => j !== i) }));
+   Career Development (6z.76) — follows the NESR slickline CDP booklets. CDP Progress lists everyone on a step with
+   what is done and what is missing; each person's CDP file has the booklet's tables (3 training, 4 certifications,
+   5 service competency, 6 promotion) read from the records, plus their reviews. Reviews keeps the quarterly reviews
+   the booklet asks for; Reference shows both booklets. */
+const cdpCap = { fontWeight:700, fontSize:11.5, color:C.dim, textTransform:"uppercase", letterSpacing:"0.05em" };
+const cdpMono = { fontFamily:"'IBM Plex Mono', monospace" };
+function CdpBadge({ verdict }) {
+  const tone = CDP_VERDICT_TONE[verdict] || C.dim;
+  const filled = verdict === "Ready for promotion";
+  return <span style={{ display:"inline-block", padding:"3px 8px", borderRadius:4, fontWeight:700, fontSize:11.5, whiteSpace:"nowrap", fontFamily:"'Barlow Condensed', sans-serif", letterSpacing:"0.06em", textTransform:"uppercase",
+    background: filled ? tone : "transparent", color: filled ? "#fff" : tone, border:`1px solid ${tone}` }}>{verdict}</span>;
+}
+function CdpBar({ done, total }) {
+  const pct = total ? Math.round(done / total * 100) : 0;
+  const col = pct === 100 ? C.s3 : pct >= 50 ? C.s2 : C.s1;
+  return <div style={{ minWidth:90 }} title={`${done} of ${total} requirements met`}>
+    <div style={{ ...cdpMono, fontWeight:600, fontSize:12 }}>{done}/{total} <span style={{ color:C.dim }}>· {pct}%</span></div>
+    <div style={{ height:5, background:C.line, borderRadius:3, marginTop:2 }}><div style={{ width:`${pct}%`, height:5, background:col, borderRadius:3 }} /></div>
+  </div>;
+}
+function CdpDot({ met, missing }) {
+  return <span aria-hidden style={{ width:9, height:9, borderRadius:"50%", flexShrink:0, display:"inline-block", background: missing ? C.amber : met ? C.s3 : C.s1 }} />;
+}
+function CdpState({ item }) {
+  const optional = item.required === false && !item.met;
+  return <span style={{ display:"inline-flex", alignItems:"center", gap:6, fontSize:12.5 }}>
+    {optional ? <span aria-hidden style={{ width:9, height:9, borderRadius:"50%", flexShrink:0, border:`1px solid ${C.dim}` }} /> : <CdpDot met={item.met} missing={!item.linked && !item.met} />}
+    <span style={{ color: item.met ? C.ink : optional ? C.dim : !item.linked ? C.amber : C.s1 }}>{item.met ? (item.detail || "Met") : item.detail}</span>
+  </span>;
+}
+function CdpPills({ value, onChange, opts }) {
+  return <div role="tablist" style={{ display:"flex", gap:6, flexWrap:"wrap", marginBottom:12 }}>
+    {opts.map(([k, label]) => <button key={k} role="tab" aria-selected={value === k} onClick={() => onChange(k)} style={{
+      border:`1px solid ${value === k ? C.green : C.line}`, cursor:"pointer", borderRadius:20, background: value === k ? C.green : C.card, color: value === k ? "#fff" : C.ink,
+      fontFamily:"'Barlow Condensed', sans-serif", fontWeight:600, letterSpacing:"0.05em", textTransform:"uppercase", fontSize:12, padding:"6px 12px" }}>{label}</button>)}
+  </div>;
+}
+function CdpCheck({ checked, onChange, label, need = "approve" }) {
+  const { can } = usePerm(); const ok = can[need];
+  return <label style={{ display:"inline-flex", alignItems:"center", gap:5, fontSize:12, color:C.dim, cursor: ok ? "pointer" : "not-allowed", whiteSpace:"nowrap" }}>
+    <input type="checkbox" checked={!!checked} disabled={!ok} onChange={e => onChange(e.target.checked)} />{label}
+  </label>;
+}
 
-  return <Section title="CDP progress — booklet-based (new)" sub="Everyone active on Steps 1 to 4 is listed. Step and step-start date come from the employee's own record: inside SLK Operations Hub the grade in Users &amp; Roles sets the step (G6 Step 1 to G9 Step 4). Certifications and service competency read live records for every linked requirement. In-house training modules and the promotion-gate counts (HSE meetings, appraisal, project, etc.) have no equivalent engine yet, so those stay manually entered."
-    actions={<Btn small need="approve" onClick={addRow}>+ Track employee</Btn>}>
-    <Scroll><T minW={980} heads={["Employee","Name","Step","Step start","Months in","Status",""]}>
-      {progress.map((row, i) => {
-        const status = row.empId ? cdpEmployeeStatus(state, d, row.empId) : null;
-        const isOpen = openId === i;
-        return <React.Fragment key={i}>
-          <tr>
-            <td style={ui.td}>{row.auto ? <span style={{ fontFamily:"'IBM Plex Mono', monospace", fontSize:12.5 }}>{row.empId}</span> : <Sel value={row.empId} onChange={v => patchRow(i, { empId: v })} opts={state.employees.map(e => e.id).filter(Boolean)} w={110} />}</td>
-            <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{status?.emp?.name || "—"}</td>
-            <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12.5 }}>{status?.step ? `${status.step.stepLabel} — ${status.step.name}` : row.empId ? <span style={{ color:C.amber }}>No matching CDP step ({status?.emp?.step || "step not set"})</span> : "—"}</td>
-            <td style={{ ...ui.td, whiteSpace:"nowrap", fontFamily:"'IBM Plex Mono', monospace", fontSize:12.5 }}>{status?.emp?.stepStart ? fmtD(status.emp.stepStart) : "—"}</td>
-            <td style={{ ...ui.td, textAlign:"center", fontFamily:"'IBM Plex Mono', monospace", fontWeight:600 }}>{status?.monthsIn ?? "—"}</td>
-            <td style={ui.td}>{row.empId && status && <span style={{ padding:"4px 9px", borderRadius:4, fontWeight:700, fontSize:12, background: status.ready ? C.s3 : C.panel, color: status.ready ? "#fff" : C.dim, fontFamily:"'Barlow Condensed', sans-serif", letterSpacing:"0.06em", textTransform:"uppercase" }}>{status.ready ? "Ready for promotion" : "In progress"}</span>}</td>
-            <td style={ui.td}>
-              <Btn small tone="ghost" onClick={() => setOpenId(isOpen ? null : i)}>{isOpen ? "Hide" : "Details"}</Btn>
-              {!row.auto && <RowDel onClick={() => delRow(i)} />}
-            </td>
-          </tr>
-          {isOpen && row.empId && status && status.step && <tr>
-            <td colSpan={7} style={{ ...ui.td, background:C.panel }}>
-              <div style={{ display:"flex", flexWrap:"wrap", gap:20 }}>
-                {status.certs.length > 0 && <div style={{ minWidth:220 }}>
-                  <div style={{ fontWeight:700, fontSize:11.5, color:C.dim, textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:6 }}>Certifications</div>
-                  {status.certs.map(c => <div key={c.name} style={{ fontSize:12.5, marginBottom:3, display:"flex", alignItems:"center", gap:6 }}>
-                    <span style={{ width:8, height:8, borderRadius:"50%", flexShrink:0, background: !c.linked ? C.amber : c.met ? C.s3 : C.s1 }} />
-                    {c.name} {!c.required && <span style={{ color:C.dim }}>(optional)</span>}
-                    {!c.linked && <span style={{ color:C.amber, fontSize:11 }}> — not linked</span>}
-                  </div>)}
-                </div>}
-                {status.competency.length > 0 && <div style={{ minWidth:220 }}>
-                  <div style={{ fontWeight:700, fontSize:11.5, color:C.dim, textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:6 }}>Service competency</div>
-                  {status.competency.map(c => <div key={c.element} style={{ fontSize:12.5, marginBottom:3, display:"flex", alignItems:"center", gap:6 }}>
-                    <span style={{ width:8, height:8, borderRadius:"50%", flexShrink:0, background: !c.linked ? C.amber : c.met ? C.s3 : C.s1 }} />
-                    {c.element} <span style={{ color:C.dim }}>L{c.level}{!c.required ? " (optional)" : ""}</span>
-                    {!c.linked && <span style={{ color:C.amber, fontSize:11 }}> — not linked</span>}
-                  </div>)}
-                </div>}
-                {status.inHouse.length > 0 && <div style={{ minWidth:220 }}>
-                  <div style={{ fontWeight:700, fontSize:11.5, color:C.dim, textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:6 }}>In-house training</div>
-                  {status.inHouse.map(t => <label key={t.name} style={{ fontSize:12.5, marginBottom:3, display:"flex", alignItems:"center", gap:6, cursor:"pointer" }}>
-                    <input type="checkbox" checked={t.met} onChange={() => toggleInHouse(i, t.name)} />
-                    {t.name} <span style={{ color:C.dim }}>· {t.days}d</span>
-                  </label>)}
-                </div>}
-                <div style={{ minWidth:260 }}>
-                  <div style={{ fontWeight:700, fontSize:11.5, color:C.dim, textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:6 }}>Promotion requirements</div>
-                  {status.promotion.map(p => <div key={p.key} style={{ fontSize:12.5, marginBottom:5, display:"flex", alignItems:"center", gap:6 }}>
-                    <span style={{ width:8, height:8, borderRadius:"50%", flexShrink:0, background: p.met ? C.s3 : C.s1 }} />
-                    <span style={{ flex:1 }}>{p.label} <span style={{ color:C.dim }}>(target {p.unit === "%" ? p.target + "%" : p.unit === "min-rating" ? "min " + p.target : p.target})</span></span>
-                    {p.unit === "min-rating"
-                      ? <Sel value={p.value || ""} onChange={v => setValue(i, p.key, v)} opts={CDP_RATING_ORDER} w={56} />
-                      : <input type="number" value={p.value ?? ""} onChange={e => setValue(i, p.key, e.target.value === "" ? "" : Number(e.target.value))} style={{ ...selBox(64, true), fontFamily:"'IBM Plex Mono', monospace" }} />}
-                  </div>)}
-                </div>
-              </div>
-            </td>
-          </tr>}
-        </React.Fragment>;
-      })}
-    </T></Scroll>
+function CdpProgressSection({ state, set, d }) {
+  const people = useCdpPeople(state, d);
+  const [track, setTrack] = useState("");
+  const [stepNum, setStepNum] = useState("");
+  const [show, setShow] = useState("");
+  const [q, setQ] = useState("");
+  const [openId, setOpenId] = useState(null);
+  const needle = q.trim().toLowerCase();
+  const verdictOf = x => cdpVerdict(x.status);
+  const shown = people.filter(x => (!track || x.status.step.track === track) && (!stepNum || String(x.status.step.num) === stepNum)
+    && (!show || (show === "Review overdue" ? x.status.reviewOverdue : verdictOf(x) === show))
+    && (!needle || `${x.emp.id} ${x.emp.name}`.toLowerCase().includes(needle)));
+  const open = openId ? people.find(x => x.emp.id === openId) : null;
+  const notLinked = (state.cdpSteps || []).reduce((n, st) => { const r = cdpReconcileStep(state, st); return n + (r.certsTotal - r.certsFound) + (r.elementsTotal - r.elementsFound) + (r.trainingTotal - r.trainingFound); }, 0);
+  const count = v => people.filter(x => verdictOf(x) === v).length;
+  return <>
+    <Section title="CDP progress" sub="Everyone on CDP Steps 1 to 4. The grade sets the step and the CDP track picks the booklet (both in SLK Ops › Users & Roles). Training, certifications, service levels, jobs, technical controls and break-outs are read from the Competency records; the other promotion lines are entered in each person's CDP file. Ready for promotion means every requirement is met and the time in step is served.">
+      <div style={{ display:"flex", gap:10, flexWrap:"wrap", marginBottom:12 }}>
+        <KPI label="On a CDP step" value={people.length} />
+        <KPI label="Ready for promotion" value={count("Ready for promotion")} tone={C.s3} />
+        <KPI label="Requirements met, time not served" value={count("Requirements met")} tone={C.sBlue} />
+        <KPI label="Time served, requirements open" value={count("Time served")} tone={C.amber} />
+        <KPI label="Quarterly review overdue" value={people.filter(x => x.status.reviewOverdue).length} tone={C.s1} />
+      </div>
+      {notLinked > 0 && <div style={{ background:C.warnBg, border:`1px solid ${C.amber}`, borderRadius:6, padding:"8px 12px", marginBottom:12, fontSize:12.5 }}>
+        {notLinked} booklet item{notLinked === 1 ? " is" : "s are"} not linked to the catalog, so {notLinked === 1 ? "it shows" : "they show"} as not met. Link them in Administration › Catalog › CDP Steps.
+      </div>}
+      <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"flex-end", marginBottom:10 }}>
+        <label style={{ fontSize:11.5, color:C.dim }}>Search<br /><Inp need="free" value={q} onChange={setQ} placeholder="Name or ID" w={170} /></label>
+        <label style={{ fontSize:11.5, color:C.dim }}>Track<br /><select value={track} onChange={e => setTrack(e.target.value)} style={selBox(150)}><option value="">Both</option>{CDP_TRACKS.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}</select></label>
+        <label style={{ fontSize:11.5, color:C.dim }}>Step<br /><select value={stepNum} onChange={e => setStepNum(e.target.value)} style={selBox(90)}><option value="">All</option>{[1, 2, 3, 4].map(n => <option key={n} value={n}>Step {n}</option>)}</select></label>
+        <label style={{ fontSize:11.5, color:C.dim }}>Show<br /><select value={show} onChange={e => setShow(e.target.value)} style={selBox(190)}><option value="">Everyone</option>{["Ready for promotion", "Requirements met", "Time served", "In progress", "Review overdue"].map(v => <option key={v}>{v}</option>)}</select></label>
+      </div>
+      {people.length === 0
+        ? <p style={{ fontSize:13, color:C.dim }}>Nobody to show. Set a grade (G6 to G9) for people in SLK Ops › Users & Roles.</p>
+        : <Scroll><T minW={940} heads={["Employee", "Track", "Step", "Time in step", "Requirements", "Next review", "Status", ""]}>
+          {shown.map(({ emp, status }) => {
+            const sel = openId === emp.id;
+            return <tr key={emp.id} style={{ background: sel ? C.panel : undefined }}>
+              <td style={{ ...ui.td, whiteSpace:"nowrap" }}><b>{emp.name || emp.id}</b><div style={{ ...cdpMono, fontSize:11.5, color:C.dim }}>{emp.id}</div></td>
+              <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{cdpTrackLabel(status.step.track)}</td>
+              <td style={{ ...ui.td, fontSize:12.5, minWidth:190 }}><b>{status.step.stepLabel}</b> · {status.step.from} → {status.step.to}</td>
+              <td style={{ ...ui.td, whiteSpace:"nowrap", ...cdpMono, fontSize:12.5 }}>{status.monthsIn === null ? <span style={{ color:C.amber }}>Start date not set</span> : <>{status.monthsIn} of {status.monthsNeeded} months</>}</td>
+              <td style={ui.td}><CdpBar done={status.done} total={status.total} /></td>
+              <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12.5, color: status.reviewOverdue ? C.s1 : C.ink, fontWeight: status.reviewOverdue ? 700 : 400 }}>{cdpDate(status.nextReview)}{status.reviewOverdue ? " · overdue" : ""}</td>
+              <td style={ui.td}><CdpBadge verdict={cdpVerdict(status)} /></td>
+              <td style={ui.td}><Btn small need="free" tone={sel ? "solid" : "ghost"} onClick={() => setOpenId(sel ? null : emp.id)}>{sel ? "Close" : "Open file"}</Btn></td>
+            </tr>;
+          })}
+          {shown.length === 0 && <tr><td colSpan={8} style={{ ...ui.td, color:C.dim }}>Nobody matches.</td></tr>}
+        </T></Scroll>}
+    </Section>
+    {open && <CdpPersonFile key={open.emp.id} state={state} set={set} emp={open.emp} status={open.status} onClose={() => setOpenId(null)} />}
+  </>;
+}
+
+function CdpPersonFile({ state, set, emp, status, onClose }) {
+  const { can, user } = usePerm();
+  const [tab, setTab] = useState("gaps");
+  const [exempting, setExempting] = useState(null);
+  const [ex, setEx] = useState({ by:"", date: cdpISO(today()), reason:"" });
+  const step = status.step;
+  const progress = (state.cdpProgress || []).find(r => r.empId === emp.id) || {};
+  const patch = fn => cdpPatchProgress(set, emp.id, fn);
+  const setTarget = (key, on) => patch(r => ({ ...r, targets: { ...(r.targets || {}), [key]: on || undefined } }));
+  const setValue = (key, v) => patch(r => ({ ...r, values: { ...(r.values || {}), [key]: v } }));
+  const setDone = (name, on) => patch(r => ({ ...r, inHouseDone: { ...(r.inHouseDone || {}), [name]: on || undefined } }));
+  const reviews = (state.cdpReviews || []).filter(r => r.empId === emp.id).sort((a, b) => b.date.localeCompare(a.date));
+  const verdict = cdpVerdict(status);
+  const reqLabel = (item, optional) => optional && !item.target ? "Optional" : item.target ? "Target" : "Required";
+  const tabs = [["gaps", `To do (${status.gaps.length})`], ["train", "Training"], ["certs", "Certifications"], ["svc", "Competency"], ["promo", "Jobs & promotion"], ["reviews", `Reviews (${reviews.length})`]];
+  const bookletReq = (list, name, field = "name") => (list.find(x => x[field] === name) || {}).required !== false;
+  return <Section title={`CDP file · ${emp.name || emp.id}`} actions={<span style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
+      <Btn small need="free" tone="ghost" onClick={() => openHtmlInNewTab(buildCdpRecordHTML({ emp, status, reviews, genAt: new Date() }))}>Print CDP record</Btn>
+      <Btn small need="free" tone="ghost" onClick={onClose}>Close</Btn>
+    </span>}>
+    <div style={{ display:"flex", flexWrap:"wrap", gap:"10px 26px", background:C.panel, border:`1px solid ${C.line}`, borderRadius:6, padding:"10px 14px", marginBottom:12 }}>
+      {[["Employee", emp.id], ["Track", cdpTrackLabel(step.track)], ["Step", `${step.stepLabel} · ${step.from} → ${step.to}`], ["Step start", emp.stepStart ? fmtD(emp.stepStart) : "Not set"],
+        ["Time in step", status.monthsIn === null ? "—" : `${status.monthsIn} of ${status.monthsNeeded} months`], ["Time served on", status.dueDate ? fmtD(status.dueDate) : "—"],
+        ["Mentor", emp.mentor || "—"], ["Last review", status.lastReview ? fmtD(status.lastReview.date) : "None"], ["Next review", `${cdpDate(status.nextReview)}${status.reviewOverdue ? " (overdue)" : ""}`]].map(([k, v]) =>
+        <div key={k} style={{ minWidth:120 }}><div style={{ fontSize:10.5, letterSpacing:"0.06em", textTransform:"uppercase", color:C.dim }}>{k}</div><div style={{ fontSize:13, fontWeight:600, color: k === "Next review" && status.reviewOverdue ? C.s1 : C.ink }}>{v}</div></div>)}
+      <div style={{ minWidth:150 }}><div style={{ fontSize:10.5, letterSpacing:"0.06em", textTransform:"uppercase", color:C.dim, marginBottom:2 }}>Status</div><CdpBadge verdict={verdict} /></div>
+      <div style={{ minWidth:130 }}><div style={{ fontSize:10.5, letterSpacing:"0.06em", textTransform:"uppercase", color:C.dim, marginBottom:2 }}>Requirements</div><CdpBar done={status.done} total={status.total} /></div>
+    </div>
+    <CdpPills value={tab} onChange={setTab} opts={tabs} />
+
+    {tab === "gaps" && (status.gaps.length === 0
+      ? <p style={{ fontSize:13 }}>Every requirement of {step.stepLabel} is met. {status.timeServed ? "The time in step is served: ready to put forward for promotion." : `The time in step is served on ${status.dueDate ? fmtD(status.dueDate) : "a date not known yet (set the step start)"}.`}</p>
+      : <ul style={{ margin:0, paddingLeft:18, fontSize:13, lineHeight:1.7 }}>{status.gaps.map(g => <li key={g}>{g}</li>)}</ul>)}
+
+    {tab === "train" && (status.training.length === 0 ? <p style={{ fontSize:13, color:C.dim }}>This step has no in-house training table.</p> : <>
+      <p style={{ fontSize:12.5, color:C.dim, margin:"0 0 8px" }}>Table 3. A module is done when its training course has a pass in Training records, or when it is marked done here (training given outside the records).</p>
+      <Scroll><T minW={720} heads={["Module", "Days", "", "Training course", "Status", "Done by hand"]}>
+        {status.training.map(t => { const optional = !bookletReq(step.inHouseTraining, t.name);
+          return <tr key={t.name}>
+            <td style={ui.td}>{t.name}</td><td style={{ ...ui.td, ...cdpMono }}>{t.days}</td>
+            <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12 }}>{reqLabel(t, optional)}{optional && <div><CdpCheck need="approve" label="Target" checked={t.target} onChange={on => setTarget(`train:${t.name}`, on)} /></div>}</td>
+            <td style={{ ...ui.td, fontSize:12, color:C.dim }}>{t.catalogName}</td>
+            <td style={ui.td}><CdpState item={t} /></td>
+            <td style={ui.td}><CdpCheck label="Done" checked={!!progress.inHouseDone?.[t.name]} onChange={on => setDone(t.name, on)} /></td>
+          </tr>; })}
+      </T></Scroll></>)}
+
+    {tab === "certs" && (status.certs.length === 0 ? <p style={{ fontSize:13, color:C.dim }}>This step has no certification table.</p> : <>
+      <p style={{ fontSize:12.5, color:C.dim, margin:"0 0 8px" }}>Table 4. Read from the certification records; a certification must be valid at the time of promotion. An optional one can be made a target where the location needs it.</p>
+      <Scroll><T minW={640} heads={["Certification", "", "Catalog entry", "Status"]}>
+        {status.certs.map(c => { const optional = !(step.certifications.find(x => x.name === c.name) || {}).required;
+          return <tr key={c.name}>
+            <td style={ui.td}>{c.name}</td>
+            <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12 }}>{reqLabel(c, optional)}{optional && <div><CdpCheck need="approve" label="Target" checked={c.target} onChange={on => setTarget(`cert:${c.name}`, on)} /></div>}</td>
+            <td style={{ ...ui.td, fontSize:12, color:C.dim }}>{c.catalogName}</td>
+            <td style={ui.td}><CdpState item={c} /></td>
+          </tr>; })}
+      </T></Scroll></>)}
+
+    {tab === "svc" && (status.services.length === 0 ? <p style={{ fontSize:13, color:C.dim }}>This step has no service competency table.</p> : <>
+      <p style={{ fontSize:12.5, color:C.dim, margin:"0 0 8px" }}>Table 5. Levels come from Proficiency (passed assessments); jobs are approved, successful jobs since the step started (under supervision: second operator, assistant or observer; as lead operator: without supervision). The Operations Manager can exempt a service done too rarely to qualify.</p>
+      <Scroll><T minW={900} heads={["Service", "", "Element", "Level", "Jobs supervised", "Jobs as lead", "Status", "Exemption"]}>
+        {status.services.map(s => { const optional = !(step.competency.find(x => x.element === s.name) || {}).required;
+          return <tr key={s.name}>
+            <td style={ui.td}>{s.name}</td>
+            <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12 }}>{reqLabel(s, optional)}{optional && <div><CdpCheck need="approve" label="Target" checked={s.target} onChange={on => setTarget(`svc:${s.name}`, on)} /></div>}</td>
+            <td style={{ ...ui.td, fontSize:12, color:C.dim }}>{s.catalogName}</td>
+            <td style={{ ...ui.td, ...cdpMono, whiteSpace:"nowrap" }}>{s.reached === null ? "—" : `L${s.reached}`} <span style={{ color:C.dim }}>/ L{s.level}</span></td>
+            <td style={{ ...ui.td, ...cdpMono, textAlign:"center" }}>{s.jobs.supervised}</td>
+            <td style={{ ...ui.td, ...cdpMono, textAlign:"center" }}>{s.jobs.unsupervised}</td>
+            <td style={ui.td}><CdpState item={s} /></td>
+            <td style={{ ...ui.td, fontSize:12 }}>{s.exempt
+              ? <span>{s.exempt.by}, {fmtD(s.exempt.date)}<div style={{ color:C.dim }}>{s.exempt.reason}</div>{can.approve && <button onClick={() => patch(r => { const e2 = { ...(r.exemptions || {}) }; delete e2[`svc:${s.name}`]; return { ...r, exemptions: e2 }; })} style={{ border:"none", background:"none", color:C.s1, cursor:"pointer", padding:0, fontSize:12 }}>Remove</button>}</span>
+              : <Btn small tone="ghost" need="approve" onClick={() => { setExempting(s.name); setEx({ by:"", date: cdpISO(today()), reason:"" }); }}>Exempt</Btn>}</td>
+          </tr>; })}
+      </T></Scroll>
+      {exempting && <div style={{ border:`1px solid ${C.line}`, borderRadius:6, padding:12, marginTop:10, background:C.panel }}>
+        <div style={{ ...cdpCap, marginBottom:8 }}>Exempt {exempting}</div>
+        <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"flex-end" }}>
+          <label style={{ fontSize:11.5, color:C.dim }}>Approved by (Operations Manager)<br /><Inp need="approve" value={ex.by} onChange={v => setEx({ ...ex, by: v })} w={200} /></label>
+          <label style={{ fontSize:11.5, color:C.dim }}>Date<br /><Inp need="approve" type="date" value={ex.date} onChange={v => setEx({ ...ex, date: v })} w={150} /></label>
+          <label style={{ fontSize:11.5, color:C.dim, flex:"1 1 200px" }}>Reason<br /><Inp need="approve" value={ex.reason} onChange={v => setEx({ ...ex, reason: v })} placeholder="e.g. service not run in this location" /></label>
+          <Btn small need="approve" onClick={() => { if (!ex.by.trim() || !ex.reason.trim()) return; patch(r => ({ ...r, exemptions: { ...(r.exemptions || {}), [`svc:${exempting}`]: { by: ex.by.trim(), date: ex.date, reason: ex.reason.trim(), enteredBy: user || "" } } })); setExempting(null); }}>Save exemption</Btn>
+          <Btn small tone="ghost" need="free" onClick={() => setExempting(null)}>Cancel</Btn>
+        </div>
+        {(!ex.by.trim() || !ex.reason.trim()) && <div style={{ fontSize:12, color:C.dim, marginTop:6 }}>Fill in who approved it and why.</div>}
+      </div>}
+    </>)}
+
+    {tab === "promo" && <>
+      {status.jobs.length > 0 && <>
+        <div style={{ ...cdpCap, marginBottom:6 }}>Jobs</div>
+        <Scroll><T minW={560} heads={["Booklet requirement", "From job records", "Status"]}>
+          {status.jobs.map(g => <tr key={g.key}><td style={ui.td}>{g.label}</td><td style={{ ...ui.td, ...cdpMono }}>{g.detail}</td><td style={ui.td}><CdpState item={{ ...g, linked: true, detail: g.met ? "Met" : "Not yet" }} /></td></tr>)}
+        </T></Scroll>
+        <div style={{ height:14 }} />
+      </>}
+      <div style={{ ...cdpCap, marginBottom:6 }}>Promotion requirements (Table 6)</div>
+      <Scroll><T minW={700} heads={["Requirement", "Required", "Value", "Status"]}>
+        {status.promotion.map(p => {
+          const target = p.unit === "%" ? `${p.target}%` : p.unit === "rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target;
+          const typed = progress.values?.[p.key];
+          const input = p.unit === "table" || p.source === "appraisal" ? null
+            : p.key === "managerLetter" ? <CdpCheck label="Received" checked={!!typed} onChange={on => setValue(p.key, on ? 1 : "")} />
+            : <input type="number" min={0} aria-label={p.label} disabled={!can.approve} value={typed ?? ""} onChange={e => setValue(p.key, e.target.value === "" ? "" : Number(e.target.value))} style={{ ...selBox(76, can.approve), ...cdpMono }} />;
+          return <tr key={p.key}>
+            <td style={ui.td}>{p.label}{p.source && p.source.startsWith("assessment:") && <div style={{ fontSize:11.5, color:C.dim }}>Counted from {p.source.slice(11)} assessments passed since the step started, or entered here</div>}{p.source === "appraisal" && <div style={{ fontSize:11.5, color:C.dim }}>From the latest year-end appraisal (Reviews)</div>}</td>
+            <td style={{ ...ui.td, ...cdpMono, whiteSpace:"nowrap" }}>{target}</td>
+            <td style={ui.td}>{input || <span style={{ ...cdpMono, fontSize:12.5 }}>{p.detail}</span>}</td>
+            <td style={ui.td}><CdpState item={{ met: p.met, linked: true, detail: p.met ? (p.unit === "table" ? p.detail : "Met") : p.detail }} /></td>
+          </tr>;
+        })}
+      </T></Scroll>
+    </>}
+
+    {tab === "reviews" && <>
+      <CdpReviewForm state={state} set={set} empId={emp.id} />
+      <CdpReviewList state={state} set={set} reviews={reviews} />
+    </>}
   </Section>;
 }
 
+function CdpReviewForm({ state, set, empId: fixedEmp, onSaved }) {
+  const { can, user } = usePerm();
+  const blank = { empId: fixedEmp || "", date: cdpISO(today()), type: "Quarterly review", reviewer: "", rating: "", strengths: "", gaps: "", actions: "" };
+  const [f, setF] = useState(blank);
+  const [err, setErr] = useState("");
+  if (!can.approve) return <p style={{ fontSize:12.5, color:C.dim }}>Your Competency role reads reviews only. Managers and admins add them.</p>;
+  const field = (k, label, el, grow) => <label style={{ fontSize:11.5, color:C.dim, flex: grow ? "1 1 240px" : undefined }}>{label}<br />{el}</label>;
+  const save = () => {
+    if (!f.empId) return setErr("Pick the employee.");
+    if (!f.date) return setErr("Set the review date.");
+    if (f.type === "Year-end appraisal" && !f.rating) return setErr("A year-end appraisal needs a rating.");
+    set(s => ({ ...s, cdpReviews: [...(s.cdpReviews || []), { ...f, id: `CDPR-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, by: user || "" }] }));
+    setF({ ...blank, empId: fixedEmp || "" }); setErr(""); onSaved?.();
+  };
+  const people = (state.employees || []).filter(e => e.id && cdpStepNum(e.step));
+  return <div style={{ border:`1px solid ${C.line}`, borderRadius:6, padding:12, marginBottom:12, background:C.panel }}>
+    <div style={{ ...cdpCap, marginBottom:8 }}>Add a review</div>
+    <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"flex-end" }}>
+      {!fixedEmp && field("emp", "Employee", <select value={f.empId} onChange={e => setF({ ...f, empId: e.target.value })} style={selBox(200)}><option value="">Pick…</option>{people.map(e => <option key={e.id} value={e.id}>{e.name || e.id} ({e.id})</option>)}</select>)}
+      {field("date", "Date", <Inp need="approve" type="date" value={f.date} onChange={v => setF({ ...f, date: v })} w={150} />)}
+      {field("type", "Type", <select value={f.type} onChange={e => setF({ ...f, type: e.target.value })} style={selBox(170)}>{CDP_REVIEW_TYPES.map(t => <option key={t}>{t}</option>)}</select>)}
+      {field("reviewer", "Reviewer", <Inp need="approve" value={f.reviewer} onChange={v => setF({ ...f, reviewer: v })} placeholder={f.type === "Self-evaluation" ? "The employee" : "Name"} w={170} />)}
+      {field("rating", "Rating", <select value={f.rating} onChange={e => setF({ ...f, rating: e.target.value })} style={selBox(80)}><option value="">—</option>{CDP_RATINGS.map(r => <option key={r}>{r}</option>)}</select>)}
+    </div>
+    <div style={{ display:"flex", gap:8, flexWrap:"wrap", marginTop:8 }}>
+      {field("strengths", "Strengths", <Inp need="approve" value={f.strengths} onChange={v => setF({ ...f, strengths: v })} />, true)}
+      {field("gaps", "Gaps", <Inp need="approve" value={f.gaps} onChange={v => setF({ ...f, gaps: v })} />, true)}
+      {field("actions", "Actions before the next review", <Inp need="approve" value={f.actions} onChange={v => setF({ ...f, actions: v })} />, true)}
+    </div>
+    <div style={{ display:"flex", gap:10, alignItems:"center", marginTop:10 }}>
+      <Btn small need="approve" onClick={save}>Save review</Btn>
+      {err && <span role="alert" style={{ fontSize:12.5, color:C.s1 }}>{err}</span>}
+      <span style={{ fontSize:12, color:C.dim }}>Ratings A (best) to E. The year-end appraisal rating is the one the promotion table checks.</span>
+    </div>
+  </div>;
+}
+function CdpReviewList({ state, set, reviews, showName }) {
+  const { can } = usePerm();
+  const [confirm, setConfirm] = useState(null);
+  const nameOf = id => (state.employees || []).find(e => e.id === id)?.name || id;
+  if (!reviews.length) return <p style={{ fontSize:12.5, color:C.dim }}>No reviews yet.</p>;
+  return <Scroll><T minW={showName ? 1000 : 860} heads={[...(showName ? ["Employee"] : []), "Date", "Type", "Reviewer", "Rating", "Strengths", "Gaps", "Actions", ""]}>
+    {reviews.map(r => <tr key={r.id}>
+      {showName && <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{nameOf(r.empId)}<div style={{ ...cdpMono, fontSize:11.5, color:C.dim }}>{r.empId}</div></td>}
+      <td style={{ ...ui.td, whiteSpace:"nowrap", ...cdpMono, fontSize:12.5 }}>{fmtD(r.date)}</td>
+      <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{r.type}</td>
+      <td style={ui.td}>{r.reviewer || "—"}{r.by && <div style={{ fontSize:11, color:C.dim }}>entered by {r.by}</div>}</td>
+      <td style={{ ...ui.td, ...cdpMono, fontWeight:700, textAlign:"center" }}>{r.rating || "—"}</td>
+      <td style={{ ...ui.td, fontSize:12.5, minWidth:140 }}>{r.strengths || "—"}</td>
+      <td style={{ ...ui.td, fontSize:12.5, minWidth:140 }}>{r.gaps || "—"}</td>
+      <td style={{ ...ui.td, fontSize:12.5, minWidth:140 }}>{r.actions || "—"}</td>
+      <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{can.approve && (confirm === r.id
+        ? <span style={{ display:"inline-flex", gap:4 }}><Btn small danger need="approve" onClick={() => { set(s => ({ ...s, cdpReviews: (s.cdpReviews || []).filter(x => x.id !== r.id) })); setConfirm(null); }}>Delete</Btn><Btn small tone="ghost" need="free" onClick={() => setConfirm(null)}>Keep</Btn></span>
+        : <Btn small tone="ghost" danger need="approve" onClick={() => setConfirm(r.id)}>Delete</Btn>)}</td>
+    </tr>)}
+  </T></Scroll>;
+}
+
+function CdpReviewsSection({ state, set, d }) {
+  const people = useCdpPeople(state, d);
+  const { can, hostManaged } = usePerm();
+  const [who, setWho] = useState("");
+  const t0 = cdpISO(today());
+  const soon = cdpISO(addMonths(today(), 1));
+  const schedule = [...people].sort((a, b) => a.status.nextReview.localeCompare(b.status.nextReview));
+  const mine = new Set(people.map(x => x.emp.id));
+  const seen = (state.cdpReviews || []).filter(r => can.approve || !hostManaged || mine.has(r.empId));
+  const all = seen.filter(r => !who || r.empId === who).sort((a, b) => b.date.localeCompare(a.date));
+  const quarterStart = (() => { const n = today(); return cdpISO(new Date(n.getFullYear(), Math.floor(n.getMonth() / 3) * 3, 1)); })();
+  return <>
+    <Section title="Review schedule" sub="The booklet asks for a management review every quarter, a self-evaluation, and a year-end appraisal. The next review is due three months after the last quarterly review or appraisal (or after the step start when there is none).">
+      <div style={{ display:"flex", gap:10, flexWrap:"wrap", marginBottom:12 }}>
+        <KPI label="Overdue" value={people.filter(x => x.status.reviewOverdue).length} tone={C.s1} />
+        <KPI label="Due in the next month" value={people.filter(x => !x.status.reviewOverdue && x.status.nextReview <= soon).length} tone={C.amber} />
+        <KPI label="Reviews this quarter" value={seen.filter(r => r.date >= quarterStart && r.date <= t0).length} tone={C.sBlue} />
+      </div>
+      <Scroll maxH={420}><T minW={760} heads={["Employee", "Step", "Last review", "Next review", "Appraisal", ""]}>
+        {schedule.map(({ emp, status }) => <tr key={emp.id}>
+          <td style={{ ...ui.td, whiteSpace:"nowrap" }}><b>{emp.name || emp.id}</b><div style={{ ...cdpMono, fontSize:11.5, color:C.dim }}>{emp.id}</div></td>
+          <td style={{ ...ui.td, fontSize:12.5 }}>{cdpTrackLabel(status.step.track)} · {status.step.stepLabel}</td>
+          <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12.5 }}>{status.lastReview ? `${fmtD(status.lastReview.date)} · ${status.lastReview.type}` : "None"}</td>
+          <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12.5, fontWeight: status.reviewOverdue ? 700 : 400, color: status.reviewOverdue ? C.s1 : status.nextReview <= soon ? C.amber : C.ink }}>{cdpDate(status.nextReview)}{status.reviewOverdue ? " · overdue" : status.nextReview <= soon ? " · due soon" : ""}</td>
+          <td style={{ ...ui.td, ...cdpMono, fontSize:12.5 }}>{status.appraisal ? `${status.appraisal.rating} (${fmtD(status.appraisal.date)})` : "—"}</td>
+          <td style={ui.td}><Btn small tone="ghost" need="approve" onClick={() => setWho(emp.id)}>Add review</Btn></td>
+        </tr>)}
+        {schedule.length === 0 && <tr><td colSpan={6} style={{ ...ui.td, color:C.dim }}>Nobody is on a CDP step yet.</td></tr>}
+      </T></Scroll>
+    </Section>
+    <Section title="Reviews" actions={<label style={{ fontSize:11.5, color:C.dim }}>Employee <select value={who} onChange={e => setWho(e.target.value)} style={selBox(200)}><option value="">Everyone</option>{people.map(x => <option key={x.emp.id} value={x.emp.id}>{x.emp.name || x.emp.id}</option>)}</select></label>}>
+      <CdpReviewForm key={who || "any"} state={state} set={set} empId={who || undefined} />
+      <CdpReviewList state={state} set={set} reviews={all} showName={!who} />
+    </Section>
+  </>;
+}
+
+function CdpReference({ state }) {
+  const [track, setTrack] = useState("OP");
+  const steps = (state.cdpSteps || []).filter(s => s.track === track);
+  const small = { fontSize:12.5, lineHeight:1.5 };
+  return <Section title="CDP booklets" sub="NESR Slickline Career Development Plan, Rev 2.0 June 2021. Two stages: Steps 1 to 3 build the technical skills, Step 4 the supervisory ones. The minimum is a 6-year experience threshold to Level IV. HR in each country runs the CDP information programme; management reviews every quarter.">
+    <CdpPills value={track} onChange={setTrack} opts={CDP_TRACKS.map(t => [t.key, `${t.label} career plan`])} />
+    <p style={{ ...small, color:C.dim, marginTop:0 }}>{track === "OP"
+      ? "Operator: Operator Trainee → Level I (18 months) → Level II (36) → Level III (54) → Level IV, the same as Field Specialist Level I (72). Qualification: secondary school or intermediate institute."
+      : "Field Specialist: Trainee → Level I (12 months) → Level II (30) → Level III (48) → Level IV (72), then Management, Technical Expert or Marketing & Sales. Qualification: technical school or similar, 2 years minimum."}</p>
+    {steps.map(st => <div key={st.key} style={{ border:`1px solid ${C.line}`, borderRadius:8, marginBottom:14, overflow:"hidden" }}>
+      <div style={{ background:C.chrome, color:"#fff", padding:"9px 14px" }}>
+        <div style={{ fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700, fontSize:15, letterSpacing:"0.04em", textTransform:"uppercase" }}>Stage {st.stage}, {st.stepLabel} · {st.from} → {st.to}</div>
+        <div style={{ fontSize:11.5, color:"#B9C4BC" }}>{st.monthsFrom} to {st.monthsTo} months{st.totalDays ? ` · ${st.totalDays} days` : ""}</div>
+      </div>
+      <div style={{ padding:"10px 14px", display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(260px, 1fr))", gap:14 }}>
+        <div><div style={{ ...cdpCap, marginBottom:4 }}>In this step</div><ol style={{ ...small, margin:0, paddingLeft:18 }}>{st.goals.map(g => <li key={g}>{g}</li>)}</ol>
+          {st.jobs.length > 0 && <><div style={{ ...cdpCap, margin:"10px 0 4px" }}>Jobs</div><ul style={{ ...small, margin:0, paddingLeft:18 }}>{st.jobs.map(g => <li key={g.key}>{g.label}</li>)}</ul></>}</div>
+        <div><div style={{ ...cdpCap, marginBottom:4 }}>Table 1 · summary</div>
+          <table style={{ width:"100%", borderCollapse:"collapse", ...small }}><tbody>{st.summary.map((r, i) => <tr key={i} style={{ borderBottom:`1px solid ${C.line}` }}><td style={{ padding:"3px 4px" }}>{r.task}</td><td style={{ padding:"3px 4px", textAlign:"right", ...cdpMono, whiteSpace:"nowrap" }}>{r.days === "Open" ? "Open" : `${r.days} d`}</td></tr>)}</tbody></table></div>
+        {st.inHouseTraining.length > 0 && <div><div style={{ ...cdpCap, marginBottom:4 }}>Table 3 · in-house training</div>
+          <table style={{ width:"100%", borderCollapse:"collapse", ...small }}><tbody>{st.inHouseTraining.map(t => <tr key={t.name} style={{ borderBottom:`1px solid ${C.line}` }}><td style={{ padding:"3px 4px" }}>{t.name}{t.required === false ? <span style={{ color:C.dim }}> (optional)</span> : ""}</td><td style={{ padding:"3px 4px", textAlign:"right", ...cdpMono }}>{t.days} d</td></tr>)}</tbody></table></div>}
+        {st.certifications.length > 0 && <div><div style={{ ...cdpCap, marginBottom:4 }}>Table 4 · certifications</div>
+          <table style={{ width:"100%", borderCollapse:"collapse", ...small }}><tbody>{st.certifications.map(c => <tr key={c.name} style={{ borderBottom:`1px solid ${C.line}` }}><td style={{ padding:"3px 4px" }}>{c.name}</td><td style={{ padding:"3px 4px", textAlign:"right", color: c.required ? C.ink : C.dim, fontWeight: c.required ? 600 : 400 }}>{c.required ? "Required" : "Optional"}</td></tr>)}</tbody></table></div>}
+        {st.competency.length > 0 && <div><div style={{ ...cdpCap, marginBottom:4 }}>Table 5 · service competency</div>
+          <table style={{ width:"100%", borderCollapse:"collapse", ...small }}><tbody>{st.competency.map(c => <tr key={c.element} style={{ borderBottom:`1px solid ${C.line}` }}><td style={{ padding:"3px 4px" }}>{c.element}</td><td style={{ padding:"3px 4px", ...cdpMono }}>L{c.level}</td><td style={{ padding:"3px 4px", textAlign:"right", color: c.required ? C.ink : C.dim, fontWeight: c.required ? 600 : 400 }}>{c.required ? "Required" : "Optional"}</td></tr>)}</tbody></table></div>}
+        <div><div style={{ ...cdpCap, marginBottom:4 }}>Table 6 · promotion</div>
+          <table style={{ width:"100%", borderCollapse:"collapse", ...small }}><tbody>{st.promotion.map(p => <tr key={p.key} style={{ borderBottom:`1px solid ${C.line}` }}><td style={{ padding:"3px 4px" }}>{p.label}</td><td style={{ padding:"3px 4px", textAlign:"right", ...cdpMono, whiteSpace:"nowrap" }}>{p.unit === "%" ? `${p.target}%` : p.unit === "rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target}</td></tr>)}</tbody></table></div>
+      </div>
+    </div>)}
+  </Section>;
+}
+
+/* The printable CDP record: one person's step, every table with its status, what is missing and the reviews. */
+function buildCdpRecordHTML({ emp, status, reviews, genAt }) {
+  const esc = v => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const st = status.step;
+  const th = t => `<th style="background:${C.brandDark};color:#fff;font-family:'Barlow Condensed',sans-serif;font-weight:600;font-size:10.5px;letter-spacing:0.05em;text-transform:uppercase;padding:5px 7px;text-align:left;">${esc(t)}</th>`;
+  const td = (v, style) => `<td style="padding:4px 7px;border-bottom:1px solid #D9DED6;font-size:11.5px;vertical-align:top;${style || ""}">${v}</td>`;
+  const head = t => `<div style="background:${C.green};color:#fff;padding:5px 10px;font-family:'Barlow Condensed',sans-serif;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;font-size:12.5px;border-radius:4px 4px 0 0;margin-top:14px;">${esc(t)}</div>`;
+  const mark = (met, linked = true) => `<span style="font-weight:700;color:${met ? "#2F6B33" : linked ? "#C23B3B" : "#9A7314"};">${met ? "&#10003; Met" : linked ? "&#10007; Open" : "Not linked"}</span>`;
+  const field = (k, v) => `<div style="min-width:140px;"><div style="font-size:9px;letter-spacing:0.08em;color:#5C6660;text-transform:uppercase;">${esc(k)}</div><div style="font-size:12.5px;font-weight:600;">${esc(v || "—")}</div></div>`;
+  const tbl = (heads, rows) => `<table style="width:100%;border-collapse:collapse;"><thead><tr>${heads.map(th).join("")}</tr></thead><tbody>${rows || `<tr>${td("Nothing in this table for the step.", "color:#5C6660;")}</tr>`}</tbody></table>`;
+  const req = i => i.required ? (i.target ? "Target" : "Required") : "Optional";
+  const train = status.training.map(t => `<tr>${td(esc(t.name))}${td(t.days)}${td(req(t))}${td(esc(t.detail))}${td(mark(t.met, t.linked || t.met))}</tr>`).join("");
+  const certs = status.certs.map(c => `<tr>${td(esc(c.name))}${td(req(c))}${td(esc(c.detail))}${td(mark(c.met, c.linked))}</tr>`).join("");
+  const svcs = status.services.map(s => `<tr>${td(esc(s.name))}${td(req(s))}${td(`L${s.level}`)}${td(s.reached === null ? "—" : `L${s.reached}`)}${td(`${s.jobs.supervised} / ${s.jobs.unsupervised}`)}${td(esc(s.exempt ? `Exempted by ${s.exempt.by}: ${s.exempt.reason}` : s.detail))}${td(mark(s.met, s.linked))}</tr>`).join("");
+  const jobs = status.jobs.map(g => `<tr>${td(esc(g.label))}${td(esc(g.detail))}${td(mark(g.met))}</tr>`).join("");
+  const promo = status.promotion.map(p => `<tr>${td(esc(p.label))}${td(esc(p.unit === "%" ? `${p.target}%` : p.unit === "rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target))}${td(esc(p.detail))}${td(mark(p.met))}</tr>`).join("");
+  const revs = reviews.map(r => `<tr>${td(esc(fmtD(r.date)))}${td(esc(r.type))}${td(esc(r.reviewer || "—"))}${td(esc(r.rating || "—"))}${td(esc(r.gaps || "—"))}${td(esc(r.actions || "—"))}</tr>`).join("");
+  const gaps = status.gaps.length ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:11.5px;line-height:1.6;">${status.gaps.map(g => `<li>${esc(g)}</li>`).join("")}</ul>` : `<p style="font-size:12px;">Every requirement is met.</p>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(emp.id)} CDP record</title>
+<style>@page { margin: 11mm; } body { font-family: -apple-system,'Segoe UI',Inter,system-ui,sans-serif; color:#1B2420; margin:0; background:#fff; }
+.toolbar { position:sticky; top:0; background:#fff; padding:10px 0; text-align:center; border-bottom:1px solid #D9DED6; }
+.toolbar button { font-family:'Barlow Condensed',sans-serif; font-weight:600; letter-spacing:0.05em; text-transform:uppercase; font-size:13px; padding:9px 18px; border-radius:4px; cursor:pointer; border:none; background:#2F6B33; color:#fff; }
+@media print { .toolbar { display:none; } } tr { page-break-inside: avoid; }</style></head><body>
+<div class="toolbar"><button onclick="window.print()">Save as PDF</button></div>
+<div style="max-width:900px;margin:0 auto;padding:22px 26px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #2F6B33;padding-bottom:10px;margin-bottom:12px;">
+    <div style="display:flex;align-items:center;gap:12px;"><img src="${NESR_LOGO_DARK}" alt="NESR" style="height:40px;width:auto;" />
+      <div><div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:17px;letter-spacing:0.04em;text-transform:uppercase;">Career Development Plan record</div>
+      <div style="font-size:11px;color:#5C6660;">Slickline · ${esc(cdpTrackLabel(st.track))} career plan · printed ${esc(genAt.toLocaleDateString("en-GB", { day:"2-digit", month:"short", year:"numeric" }))}</div></div></div>
+    <div style="text-align:right;"><div style="font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:15px;text-transform:uppercase;color:${CDP_VERDICT_TONE[cdpVerdict(status)] === C.dim ? "#5C6660" : CDP_VERDICT_TONE[cdpVerdict(status)]};">${esc(cdpVerdict(status))}</div><div style="font-size:11px;color:#5C6660;">${status.done} of ${status.total} requirements met</div></div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px 22px;background:#F2F5F0;border:1px solid #D9DED6;border-radius:6px;padding:10px 14px;">
+    ${field("Employee", `${emp.id} · ${emp.name || ""}`)}${field("Position / grade", `${emp.position || "—"} · G${emp.grade || "—"}`)}${field("Step", `${st.stepLabel}: ${st.from} → ${st.to}`)}
+    ${field("Step start", emp.stepStart ? fmtD(emp.stepStart) : "Not set")}${field("Time in step", status.monthsIn === null ? "—" : `${status.monthsIn} of ${status.monthsNeeded} months`)}${field("Time served on", status.dueDate ? fmtD(status.dueDate) : "—")}
+    ${field("Mentor", emp.mentor)}${field("Location", emp.location)}${field("Next review", `${cdpDate(status.nextReview)}${status.reviewOverdue ? " (overdue)" : ""}`)}
+  </div>
+  ${head(`Still to do (${status.gaps.length})`)}<div style="border:1px solid #D9DED6;border-top:none;padding:6px 12px 8px;">${gaps}</div>
+  ${st.inHouseTraining.length ? head("Table 3 · in-house training") + tbl(["Module", "Days", "", "Record", "Status"], train) : ""}
+  ${st.certifications.length ? head("Table 4 · certifications") + tbl(["Certification", "", "Record", "Status"], certs) : ""}
+  ${st.competency.length ? head("Table 5 · service competency") + tbl(["Service", "", "Min", "Reached", "Jobs sup. / lead", "Record", "Status"], svcs) : ""}
+  ${status.jobs.length ? head("Jobs") + tbl(["Requirement", "From job records", "Status"], jobs) : ""}
+  ${head("Table 6 · promotion requirements")}${tbl(["Requirement", "Required", "Value", "Status"], promo)}
+  ${head("Reviews")}${tbl(["Date", "Type", "Reviewer", "Rating", "Gaps", "Actions"], revs || `<tr>${td("No reviews yet.", "color:#5C6660;")}</tr>`)}
+  <div style="display:flex;gap:30px;margin-top:28px;font-size:11px;color:#5C6660;">
+    <div style="flex:1;border-top:1px solid #8A938C;padding-top:4px;">Employee</div><div style="flex:1;border-top:1px solid #8A938C;padding-top:4px;">Mentor / supervisor</div><div style="flex:1;border-top:1px solid #8A938C;padding-top:4px;">Service / Operations Manager</div>
+  </div>
+</div></body></html>`;
+}
 
 /* The Career Development Plan. 6z.40: it opens on its own as SLK Career Development, where the header's tabs pick the
    sub-tab (sub); Competency no longer shows it. */
-const FULL_CDP_SUBS = ["CDP Progress", "Reference", "CDP Promotion Tracker"];
+const FULL_CDP_SUBS = ["CDP Progress", "Reviews", "Reference"];
 function CDP({ state, set, d, sub }) {
   const { role } = usePerm();
   const roleDef = resolveRole(state.roleDefs, role);
@@ -4024,43 +4069,11 @@ function CDP({ state, set, d, sub }) {
   const [ownSub, setCdpSub] = useState(CDP_SUBS[0] || "CDP Progress");
   const cdpSub = sub || ownSub;
   useEffect(() => { if (CDP_SUBS.length && !CDP_SUBS.includes(cdpSub)) setCdpSub(CDP_SUBS[0]); }, [CDP_SUBS.join("|")]);
-
-  const setCheck = (i, check, v) => set(s => { const arr = [...s.cdp]; arr[i] = { ...arr[i], checks: { ...arr[i].checks, [check]: v } }; return { ...s, cdp: arr }; });
-  const u = upd(set, "cdp");
   return <>
-    {!sub && <div style={{ display:"flex", gap:6, marginBottom:14, flexWrap:"wrap" }}>
-      {CDP_SUBS.map(s => <button key={s} onClick={() => setCdpSub(s)} style={{
-        border:`1px solid ${cdpSub === s ? C.green : C.line}`, cursor:"pointer", borderRadius:20,
-        background: cdpSub === s ? C.green : C.card, color: cdpSub === s ? "#fff" : C.ink,
-        fontFamily:"'Barlow Condensed', sans-serif", fontWeight:600, letterSpacing:"0.06em", textTransform:"uppercase",
-        fontSize:12.5, padding:"7px 16px" }}>{s}</button>)}
-    </div>}
+    {!sub && <CdpPills value={cdpSub} onChange={setCdpSub} opts={CDP_SUBS.map(s => [s, s])} />}
     {cdpSub === "CDP Progress" && <CdpProgressSection state={state} set={set} d={d} />}
-    {cdpSub === "Reference" && <Section title="Step requirements reference — NESR CDP" sub="What each promotion step requires. Use this to judge the seven checks in the Promotion Tracker.">
-      <Scroll><T minW={1100} heads={["Requirement","Step 1 · T → E1 (12 m)","Step 2 · E1 → E2 (12 m min)","Step 3 · E2 → E3 (12 m min)","Step 4 · E3 → E4 (18 m)"]}>
-        {CDP_REF.map((r, i) => <tr key={i}>
-          <td style={{ ...ui.td, fontWeight:600, whiteSpace:"nowrap", fontFamily:"'Barlow Condensed', sans-serif" }}>{r.req}</td>
-          {[r.s1, r.s2, r.s3, r.s4].map((t, j) => <td key={j} style={{ ...ui.td, fontSize:12.5, lineHeight:1.5, minWidth:200 }}>{t}</td>)}
-        </tr>)}
-      </T></Scroll>
-    </Section>}
-    {cdpSub === "CDP Promotion Tracker" && <Section title="CDP promotion tracker" sub="Trainee (G6) → 12 m → Assistant Operator (G7) → 12 m → Slickline Operator (G8) → 12 m → Slickline Supervisor (G9) → 18 m → Senior Supervisor (G10) → Management Development. Months-in-step and time gate compute from the employee's step start date; all seven checks must be Yes."
-      actions={<Btn small onClick={() => set(s => ({ ...s, cdp: [...s.cdp, { empId:"", checks:{}, notes:"" }] }))}>+ Track employee</Btn>}>
-      <Scroll><T minW={1400} heads={["Employee","Position","CDP step","Step start","Months in step","Min","Time OK", ...CDP_CHECKS.map(c => c.split(" ")[0] === "HSE" ? "HSE certs valid" : c), "Status",""]}>
-        {d.cdp.map((row, i) => <tr key={i}>
-          <td style={ui.td}><Sel value={row.empId} onChange={v => u(i,"empId",v)} opts={state.employees.map(e => e.id).filter(Boolean)} w={110} /></td>
-          <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{row.emp ? `${row.emp.position} · G${row.emp.grade}` : "—"}</td>
-          <td style={{ ...ui.td, whiteSpace:"nowrap", fontSize:12.5 }}>{row.emp?.step || "—"}</td>
-          <td style={{ ...ui.td, whiteSpace:"nowrap", fontFamily:"'IBM Plex Mono', monospace", fontSize:12.5 }}>{row.emp ? fmtD(row.emp.stepStart) : "—"}</td>
-          <td style={{ ...ui.td, textAlign:"center", fontFamily:"'IBM Plex Mono', monospace", fontWeight:600 }}>{row.months ?? "—"}</td>
-          <td style={{ ...ui.td, textAlign:"center", fontFamily:"'IBM Plex Mono', monospace" }}>{row.emp ? row.minM : "—"}</td>
-          <td style={{ ...ui.td, textAlign:"center" }}>{row.timeOK === null ? "—" : <span style={{ fontWeight:700, color: row.timeOK ? C.s3 : C.s1 }}>{row.timeOK ? "Yes" : "No"}</span>}</td>
-          {CDP_CHECKS.map(c => <td key={c} style={{ ...ui.td, textAlign:"center" }}><Sel need="approve" value={row.checks?.[c] || ""} onChange={v => setCheck(i, c, v)} opts={L.yesNo} w={64} /></td>)}
-          <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{row.empId && <span style={{ padding:"4px 9px", borderRadius:4, fontWeight:700, fontSize:12, background: row.ready ? C.s3 : C.panel, color: row.ready ? "#fff" : C.dim, fontFamily:"'Barlow Condensed', sans-serif", letterSpacing:"0.06em", textTransform:"uppercase" }}>{row.ready ? "Ready for promotion" : "In progress"}</span>}</td>
-          <td style={ui.td}><RowDel onClick={() => del(set,"cdp")(i)} /></td>
-        </tr>)}
-      </T></Scroll>
-    </Section>}
+    {cdpSub === "Reviews" && <CdpReviewsSection state={state} set={set} d={d} />}
+    {cdpSub === "Reference" && <CdpReference state={state} />}
   </>;
 }
 
@@ -7055,7 +7068,9 @@ export default function App({ host } = {}) {
     ? allowedSubTabs(roleDef, "CDP", FULL_CDP_SUBS)
     : ALL_TABS.filter(t => (roleDef.tabs || ALL_TABS).includes(t) && !(host && t === "CDP"));
   const linkedIds = useMemo(() => new Set((host?.people || []).map(p => String(p.employee_id || p.username).toLowerCase())), [peopleKey]);
-  const perm = { role, can, roster, user, tabs: visibleTabs, hostManaged: !!host, linkedIds,
+  const ownPerson = (host?.people || []).find(p => String(p.username).toLowerCase() === String(user || "").toLowerCase());
+  const ownId = String(ownPerson?.employee_id || ownPerson?.username || user || "").toLowerCase();
+  const perm = { role, can, roster, user, tabs: visibleTabs, hostManaged: !!host, linkedIds, ownId,
     setRole: (n, r) => saveRoster({ ...roster, [n]: r }),
     removeUser: n => { const next = { ...roster }; delete next[n]; saveRoster(next); } };
   useEffect(() => { if (visibleTabs.length && !visibleTabs.includes(tab)) setTab(visibleTabs[0]); }, [visibleTabs.join("|")]);

@@ -4,9 +4,39 @@ import { INLINE_MAX, isKey } from '../src/worker/competency';
 import { isOpenWrite, readAllowed, ruleFor } from '../src/worker/permissions';
 import { workbook } from '../src/shared/xlsx';
 // the module itself (JSX), for its slickline catalog and the SLK seed
-import { _constants, _slk } from '../src/client/competency/App.jsx';
+import { _constants, _risk, _slk } from '../src/client/competency/App.jsx';
 
 // 6z.34: the NESR Competency Framework System, converted to slickline, as the Competency module of SLK Ops
+
+// 6z.76: what the CDP booklets add to the catalog must not change anything outside the CDP
+describe('CDP booklet additions', () => {
+  const plain = (extra = {}) => ({ ..._risk.EMPTY, employees: [{ id: 'E1', name: 'One', role: 'Operator', status: 'Active' }], ...extra });
+  const before = plain();
+  const after = _risk.normalizeReq(plain());
+  it('adds the certifications, services and courses the booklets name', () => {
+    expect(after.certCatalog.map((c: { name: string }) => c.name)).toEqual(expect.arrayContaining(['Winch Operations', 'Depth Control', 'Well Control', 'Lithium Battery']));
+    expect(after.catalog.map((c: { element: string }) => c.element)).toEqual(expect.arrayContaining(['Hydrostatic Bailer', 'Fishing Cable and Wire', 'Wireline Services (2) - Xtrain']));
+  });
+  it('requires no new certification of anyone, so nobody is locked out of a crew', () => {
+    for (const role of ['Operator', 'Viewer', 'Manager']) {
+      expect(_risk.certsForRole(after, role).map((c: { name: string }) => c.name)).toEqual(_risk.certsForRole(before, role).map((c: { name: string }) => c.name));
+    }
+    // and still after a second load, which is how a saved dataset comes back
+    expect(_risk.certsForRole(_risk.normalizeReq(after), 'Operator')).toHaveLength(_risk.certsForRole(before, 'Operator').length);
+  });
+  it('leaves the matrix columns as they were', () => {
+    const a = _risk.deriveState(after); const b = _risk.deriveState(before);
+    expect(a.trainNames).toEqual(b.trainNames);
+    expect(a.certNames).toEqual(b.certNames);
+  });
+  it('replaces an older plan once, keeps it aside, and keeps the admin’s later edits', () => {
+    const old = _risk.normalizeReq(plain({ cdpSteps: [{ key: 'ET_ELI' }] }));
+    expect(old.cdpSteps).toHaveLength(8);
+    expect(old.cdpStepsWireline).toEqual([{ key: 'ET_ELI' }]);
+    const edited = { ...old, cdpSteps: old.cdpSteps.slice(0, 7) };
+    expect(_risk.normalizeReq(edited).cdpSteps).toHaveLength(7);
+  });
+});
 
 describe('Competency storage on SLK Ops', () => {
   it('takes the module’s own keys and backup timestamps, nothing that walks a path', () => {
@@ -75,6 +105,12 @@ describe('the slickline catalog', () => {
     // no wireline examples in a real start
     expect(s.training).toEqual([]);
     expect(s.experience).toEqual([]);
-    expect(s.cdpSteps.map((x: { name: string }) => x.name)).toEqual(['Trainee → Assistant Operator', 'Assistant Operator → Slickline Operator', 'Slickline Operator → Slickline Supervisor', 'Slickline Supervisor → Senior Supervisor']);
+    expect(s.cdpSteps.map((x: { key: string }) => x.key)).toEqual(['OP1', 'OP2', 'OP3', 'OP4', 'FS1', 'FS2', 'FS3', 'FS4']);
+    // every booklet item resolves to a catalog entry: linked where there was one, added where there was none
+    for (const st of s.cdpSteps) {
+      for (const c of st.certifications) expect(s.certCatalog.map((x: { name: string }) => x.name)).toContain(c.linkedName ?? c.name);
+      for (const c of st.competency) expect(s.catalog.map((x: { element: string }) => x.element)).toContain(c.linkedName ?? c.element);
+      for (const t of st.inHouseTraining) expect(s.trainCatalog.map((x: { name: string }) => x.name)).toContain(t.linkedName ?? t.name);
+    }
   });
 });
