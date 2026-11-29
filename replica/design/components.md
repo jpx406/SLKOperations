@@ -193,6 +193,9 @@ Toggle / Checkbox
 
 ## Slickline-specific
 
+(Utilities components — ToolstringCreator, SurveyGrid, WellGeometryTables, WellPathView, RunPredictorChart, InputRail, PickerDialogs,
+SpecialCalcDialog, ChartDataDialog, BuildReportDialog — are specified in [`../utilities.md`](../utilities.md).)
+
 ```
 ToolstringBuilder  (new for SLK)
   parts     ordered rows: component (Select: rope socket, stem, knuckle joint, spang jar, hydraulic jar, accelerator,

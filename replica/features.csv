@@ -119,3 +119,8 @@ Wire KPIs: 17 of WIREGUARD's KPIs with the same codes and parameters,wire log,sh
 KPI parity test against WIREGUARD's own engine and build-stamp watch,wire log,should,no,no,D3; re-run after each WIREGUARD release
 Link to the full WIREGUARD dashboard for the remaining KPIs,wire log,could,no,no,D3
 Read-only Viewer sync account with all countries,integration,must,no,no,created by a WIREGUARD admin; password as SLK Ops secret
+Toolstring Creator: component library and saved strings shared with the job's ToolstringBuilder,utilities,should,no,no,S48; utilities.md; migration 0003
+Well Data: survey (TVD/DLS) with CSV/LAS import plus static and dynamic geometry per well,utilities,should,no,no,S49; feeds Run Predictor and later job well info
+Run Predictor: RIH/POOH tension and stretch vs depth (replica of NOV SmartOffice RunPredictor) with limits and special calc,utilities,should,no,no,S50; engine in run-predictor/src validated against SmartOffice .rpr
+Run Predictor: Create RPR for SmartMonitor overlay and printable report,utilities,could,no,no,S50; rpr.ts
+Predict run from the job (Preparation) with predicted max POOH on the wire panel,jobs,should,no,no,S05 + S50; F16

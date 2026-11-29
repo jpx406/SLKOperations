@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run Predictor — SLK Operations Hub · Utilities</title>
+<style>
+:root{--bg:#f3f5f7;--panel:#fff;--ink:#17202a;--mute:#5b6773;--line:#dde3e9;--acc:#0b6e7a;--acc2:#0d8a9a;--rih:#d12b2b;--pooh:#1d4fd8;--maxt:#7a1fd1;--brk:#0f8a3c;--warn:#b7791f;--bad:#c0392b;--ok:#1c7c3a;--band:#f3b562}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.45 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:#0f2a35;color:#fff;padding:10px 18px;display:flex;align-items:center;gap:14px}
+header .crumb{opacity:.75;font-size:12px}
+header .crumb b{opacity:1;color:#fff}
+header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.2px}
+header .tag{margin-left:auto;font-size:11px;background:#1b4b5a;padding:3px 8px;border-radius:10px}
+.wrap{display:grid;grid-template-columns:1fr 300px;gap:14px;padding:14px 18px;max-width:1500px;margin:0 auto}
+@media (max-width:1000px){.wrap{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:6px 8px 0}
+.tabs button{border:1px solid transparent;border-bottom:none;background:transparent;padding:7px 12px;cursor:pointer;border-radius:6px 6px 0 0;font-size:13px;color:var(--mute)}
+.tabs button.on{background:#fff;border-color:var(--line);color:var(--ink);font-weight:600;margin-bottom:-1px}
+.chartbox{padding:10px}
+canvas{width:100%;height:auto;display:block;background:#fff}
+.actions{display:flex;flex-wrap:wrap;gap:8px;padding:10px;border-top:1px solid var(--line);align-items:center}
+button.b{border:1px solid #c9d2da;background:#fff;color:var(--ink);padding:7px 12px;border-radius:6px;cursor:pointer;font-size:13px}
+button.b:hover{background:#f6f8fa}
+button.p{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button.p:hover{background:var(--acc2)}
+button.b:disabled{opacity:.45;cursor:default}
+.side .card{padding:10px 12px;border-bottom:1px solid var(--line)}
+.side .card:last-child{border-bottom:none}
+.side label.h{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--mute);margin-bottom:5px}
+.row{display:flex;gap:6px;align-items:center}
+.row .v{flex:1;border:1px solid var(--line);background:#fafbfc;border-radius:5px;padding:6px 8px;font-size:12.5px;min-height:30px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .dots{width:34px;height:30px;border:1px solid #c9d2da;background:#fff;border-radius:5px;cursor:pointer;font-weight:700}
+.row .dots:hover{background:#f0f4f7}
+.sub{font-size:11px;color:var(--mute);margin-top:3px}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px 12px}
+.kpi{border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#fafbfc}
+.kpi .l{font-size:10.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.4px}
+.kpi .n{font-size:16px;font-weight:650;margin-top:2px}
+.kpi.bad .n{color:var(--bad)}.kpi.warn .n{color:var(--warn)}.kpi.ok .n{color:var(--ok)}
+.status{padding:8px 12px;font-size:12px;color:var(--mute);border-top:1px solid var(--line)}
+.msgs{padding:0 12px 10px}
+.msg{border-left:3px solid var(--warn);background:#fff8e8;padding:6px 8px;margin-top:6px;font-size:12px;border-radius:0 5px 5px 0}
+.msg.bad{border-color:var(--bad);background:#fdeeee}.msg.ok{border-color:var(--ok);background:#eef8f0}
+/* modal */
+.ov{position:fixed;inset:0;background:rgba(10,20,30,.45);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+.ov.on{display:flex}
+.dlg{background:#fff;border-radius:10px;width:min(1080px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.dlg .hd{display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);font-weight:650;font-size:14px}
+.dlg .hd .x{margin-left:auto;border:none;background:transparent;font-size:20px;cursor:pointer;color:var(--mute)}
+.dlg .bd{padding:14px 16px;overflow:auto}
+.dlg .ft{padding:10px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;align-items:center}
+.dlg .ft .left{margin-right:auto;display:flex;gap:8px;align-items:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px 18px}
+.f{display:flex;flex-direction:column;gap:3px}
+.f label{font-size:11.5px;color:var(--mute)}
+.f input,.f select,.f textarea{border:1px solid #c9d2da;border-radius:5px;padding:6px 8px;font-size:13px;font-family:inherit;background:#fff}
+.f input[type=number]{text-align:right}
+.f input:read-only{background:#f3f5f7;color:#555}
+fieldset{border:1px solid var(--line);border-radius:7px;padding:10px 12px;margin:0}
+legend{font-size:11.5px;color:var(--mute);padding:0 4px}
+table.t{border-collapse:collapse;width:100%;font-size:12px}
+table.t th,table.t td{border:1px solid var(--line);padding:4px 6px;text-align:right;white-space:nowrap}
+table.t th{background:#f3f5f7;position:sticky;top:0;font-weight:600;text-align:center}
+table.t td:first-child,table.t th:first-child{text-align:left}
+table.t td input{width:80px;border:1px solid transparent;background:transparent;text-align:right;font:inherit;padding:2px 4px;border-radius:3px}
+table.t td input:focus{border-color:var(--acc);background:#fff;outline:none}
+table.t tr.sel td{background:#e8f4f6}
+.tscroll{max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.toolbar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
+.mini{font-size:11.5px;color:var(--mute)}
+.chip{display:inline-block;background:#e9f3f5;color:var(--acc);border-radius:10px;padding:1px 8px;font-size:11px;margin-left:6px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:middle;border:1px solid #0003}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#17202a;color:#fff;padding:9px 14px;border-radius:8px;font-size:12.5px;opacity:0;transition:.2s;pointer-events:none;z-index:99}
+.toast.on{opacity:1}
+.split{display:grid;grid-template-columns:1fr 280px;gap:14px}
+.tsviz{border:1px solid var(--line);border-radius:6px;background:linear-gradient(#dfe7ee,#c9d5df);min-height:380px;position:relative}
+.rep{font:12.5px/1.5 Georgia,serif;color:#111;max-width:860px;margin:0 auto;background:#fff;padding:24px}
+.rep h2{font:600 15px system-ui;border-bottom:2px solid #0f2a35;padding-bottom:4px;margin:18px 0 8px}
+.rep table{font-size:11.5px}
+.rep .hdr{display:flex;justify-content:space-between;border-bottom:1px solid #999;padding-bottom:6px;margin-bottom:10px;font-size:11.5px}
+.rep .pg{page-break-inside:avoid}
+pre.code{background:#f3f5f7;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:11px;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.hint{font-size:11.5px;color:var(--mute);margin:6px 0 0}
+.legend{display:flex;gap:14px;flex-wrap:wrap;padding:0 12px 8px;font-size:12px}
+.legend i{display:inline-block;width:18px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
+@media print{header,.side,.actions,.tabs,.ov{display:none!important}.wrap{display:block;padding:0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="crumb">SLK Operations Hub &rsaquo; Utilities &rsaquo; <b>Run Predictor</b></div>
+  <h1 id="projTitle">LOC1 · WELL1</h1>
+  <span class="tag">prototype v0.9.1 · engine validated vs SmartOffice .rpr (±3%)</span>
+</header>
+
+<div class="wrap">
+  <div class="panel main">
+    <div class="tabs" id="tabs">
+      <button class="on" data-t="tension">Tension</button>
+      <button data-t="chead">Cable Head Tension</button>
+      <button data-t="stretch">Stretch</button>
+      <button data-t="tractor">Tractor Pull</button>
+      <button data-t="well3d">Well Path</button>
+    </div>
+    <div class="chartbox"><canvas id="cv" width="1100" height="720"></canvas></div>
+    <div class="legend" id="legend"></div>
+    <div class="actions">
+      <button class="b p" id="bCalc">Calculate</button>
+      <button class="b" id="bLimits">Limits</button>
+      <button class="b" id="bSpecial">Special Calc</button>
+      <span style="width:10px"></span>
+      <button class="b" id="bData">Chart Data</button>
+      <button class="b" id="bRpr">Create RPR</button>
+      <button class="b" id="bReport">Report</button>
+      <span style="margin-left:auto"></span>
+      <label class="mini"><input type="checkbox" id="ckOver"> OverPull to Max. Tens.</label>
+      <label class="mini"><input type="checkbox" id="ckRef"> Overlay SmartOffice reference (.rpr)</label>
+      <button class="b" id="bRefLoad" title="Load a .rpr exported from SmartOffice to overlay">Load .rpr…</button>
+      <input type="file" id="fRpr" accept=".rpr" hidden>
+    </div>
+    <div class="status" id="status">Ready. Inputs preloaded from LOC1_WELL1 (SmartOffice report 29‑Nov‑2026). Click <b>Calculate</b>.</div>
+  </div>
+
+  <div class="panel side">
+    <div class="card"><label class="h">Project</label>
+      <div class="row"><button class="b" id="bNew" title="New">New</button><button class="b" id="bOpen" title="Open .rpjson">Open</button><button class="b" id="bSave" title="Save .rpjson">Save</button><input type="file" id="fProj" accept=".rpjson,.json" hidden>
+      <select id="units" style="margin-left:auto;border:1px solid #c9d2da;border-radius:5px;padding:5px"><option value="m">Metric (m · kg)</option><option value="i">Imperial (ft · lbf)</option></select></div>
+    </div>
+    <div class="card"><label class="h">Operation Inputs</label>
+      <div class="row"><div class="v" id="vOp">ASEP</div><button class="dots" data-d="op">…</button></div>
+      <div class="sub" id="sOp"></div></div>
+    <div class="card"><label class="h">Well</label>
+      <div class="row"><div class="v" id="vLoc">LOC1</div></div>
+      <div class="row" style="margin-top:5px"><div class="v" id="vWell">WELL1</div><button class="dots" data-d="well">…</button></div>
+      <div class="sub" id="sWell"></div></div>
+    <div class="card"><label class="h">Wire Type</label>
+      <div class="row"><div class="v" id="vWire">Slammer</div><button class="dots" data-d="wire">…</button></div>
+      <div class="sub" id="sWire"></div></div>
+    <div class="card"><label class="h">Tool String</label>
+      <div class="row"><div class="v" id="vTs">Stroker</div><button class="dots" data-d="ts">…</button></div>
+      <div class="sub" id="sTs"></div></div>
+    <div class="card"><label class="h">Friction Coefficients</label>
+      <div class="row"><div class="v" id="vFr">0.20 default · ×1.00</div><button class="dots" data-d="fr">…</button></div></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="msgs" id="msgs"></div>
+  </div>
+</div>
+
+<div class="ov" id="ov"><div class="dlg"><div class="hd"><span id="dTitle"></span><button class="x" id="dClose">×</button></div><div class="bd" id="dBody"></div><div class="ft" id="dFoot"></div></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* =====================================================================
+   RP — Run Predictor engine (portable; mirrors NOV SmartOffice RunPredictor)
+   Soft‑string model, integrated from the tool up to surface at 1 m steps.
+   Validated against SmartOffice LOC1_WELL1.rpr: surface exact, TD ±2%.
+   Units inside the engine: m, kg(force), deg. N = kgf * 9.80665.
+   ===================================================================== */
+const RP = (() => {
+  const G = 9.80665, STEEL = 7850, R = Math.PI/180;
+
+  // Minimum-curvature survey helper. stations: [{md,inc,azi}] sorted.
+  function surveyFn(st){
+    const n = st.length;
+    const tvd = [0]; const dls=[0];
+    for(let i=1;i<n;i++){
+      const a=st[i-1], b=st[i]; const dm=b.md-a.md;
+      const i1=a.inc*R,i2=b.inc*R,a1=a.azi*R,a2=b.azi*R;
+      let cosDL=Math.cos(i2-i1)-Math.sin(i1)*Math.sin(i2)*(1-Math.cos(a2-a1));
+      cosDL=Math.max(-1,Math.min(1,cosDL)); const DL=Math.acos(cosDL);
+      tvd.push(tvd[i-1]+dm*Math.cos(i2));          // tangential TVD, as SmartOffice's well table
+      dls.push(dm>0? DL/R*30.48/dm : 0);            // SmartOffice "deg/30m" is computed per 100 ft
+    }
+    const at = md => {               // inc, azi (deg) by linear interpolation
+      if(md<=st[0].md) return {inc:st[0].inc,azi:st[0].azi};
+      for(let i=1;i<n;i++) if(md<=st[i].md){
+        const a=st[i-1],b=st[i]; const f=(md-a.md)/(b.md-a.md||1);
+        let da=((b.azi-a.azi+540)%360)-180;
+        return {inc:a.inc+f*(b.inc-a.inc), azi:a.azi+f*da};
+      }
+      return {inc:st[n-1].inc,azi:st[n-1].azi};
+    };
+    return {at,tvd,dls,td:st[n-1].md};
+  }
+
+  // fluid density (kg/m3) at depth from dynamic sections
+  function rhoAt(sections, md){
+    for(const s of sections) if(md>=s.top && md<=s.bottom) return s.rho||0;
+    return 0;
+  }
+  // cable weight per metre in local fluid
+  function wCable(wire, rho){
+    const wa=wire.wAir/1000, ww=wire.wH2O/1000;       // kg/m
+    const perRho=(wa-ww)/1000;                          // loss per kg/m3
+    return Math.max(0, wa - perRho*rho);
+  }
+
+  /* One traverse: tool bottom (or top) at depth D. Returns surface tension,
+     cable-head tension and stretch for direction dir (+1 POOH, -1 RIH). */
+  function traverse(inp, sv, D, dir, mu, rhoScale){
+    const {wire, tools, op, sections, depthRef} = inp;
+    const ds=1.0;
+    const muW = mu.wire*mu.factor;
+    const Ltool = tools.reduce((s,t)=>s+t.len,0);
+    // D = depth-counter reading = wire length in hole (matches SmartOffice stretch table and SmartMonitor overlay)
+    const head = Math.min(D, sv.td);
+    const bottom = depthRef==='top' ? head+Ltool : Math.max(head, Ltool);
+    // --- tool string: each tool element, from bottom up
+    let T=0;
+    let s=bottom;
+    for(let k=tools.length-1;k>=0;k--){
+      const t=tools[k]; const mid=Math.max(0,s-t.len/2);
+      const inc=sv.at(mid).inc*R;
+      const rho=rhoAt(sections,mid)*rhoScale;
+      const w=t.wt*(1-rho/STEEL);
+      let muT=(mu.tool[t.name]??mu.def)*mu.factor;
+      if(t.rollers) muT*=(1-(t.rollersPct||0)/100);
+      T += w*Math.cos(inc) + dir*muT*w*Math.sin(inc);
+      s=Math.max(0,s-t.len);
+    }
+    const Thead=T;
+    // --- cable
+    let stretch=0;
+    s=head;
+    while(s>0){
+      const step=Math.min(ds,s);
+      const p0=sv.at(s), p1=sv.at(s-step);
+      const im=(p0.inc+p1.inc)/2*R;
+      const dinc=(p1.inc-p0.inc)*R;
+      const dazi=(((p1.azi-p0.azi+540)%360)-180)*R;
+      const dl=Math.sqrt(dinc*dinc+Math.pow(dazi*Math.sin(im),2));
+      const rho=rhoAt(sections,s-step/2)*rhoScale;
+      const w=wCable(wire,rho)*step;
+      const N=Math.abs(w*Math.sin(im) + dir*T*dl);
+      stretch += Math.max(0,T)*G*step*wire.stretch/(1000*5000);
+      T += w*Math.cos(im) + dir*muW*N;
+      s-=step;
+    }
+    // --- surface effects: well head pressure force and stuffing box friction
+    const whp = dir>0? op.whpPooh: op.whpRih;
+    const sbf = dir>0? op.sbfPooh: op.sbfRih;
+    const Tsurf = T - whp + dir*sbf;
+    return {Tsurf, Thead, stretch, head, bottom};
+  }
+
+  function depthGrid(sv, maxD, well){
+    const set=new Set([0]);
+    for(const s of well.survey) if(s.md<=maxD) set.add(+s.md.toFixed(1));
+    for(const g of well.geometry||[]) { if(g.top<=maxD) set.add(+g.top.toFixed(1)); const b=g.top+g.len; if(b<=maxD) set.add(+b.toFixed(1)); }
+    for(let d=0; d<=maxD; d+=25) set.add(d);
+    set.add(+maxD.toFixed(1));
+    return [...set].sort((a,b)=>a-b);
+  }
+
+  function calculate(inp, opts={}){
+    const sv=surveyFn(inp.well.survey);
+    const maxD = (inp.op.maxDepth>0? Math.min(inp.op.maxDepth, sv.td): sv.td);
+    const mu = {wire: inp.friction.wire??inp.friction.def, tool: inp.friction.tool||{}, def: inp.friction.def, factor: inp.friction.factor||1};
+    const grid=depthGrid(sv,maxD,inp.well);
+    const run=(muScale,rhoScale)=>{
+      const m={...mu, factor:mu.factor*muScale};
+      return grid.map(D=>{
+        const r=traverse(inp,sv,D,-1,m,rhoScale), p=traverse(inp,sv,D,+1,m,rhoScale);
+        return {D, rih:r.Tsurf, pooh:p.Tsurf, rihHead:r.Thead, poohHead:p.Thead, stRih:r.stretch, stPooh:p.stretch,
+                tractor: Math.max(0,-r.Thead), head:r.head};
+      });
+    };
+    const base=run(1,1);
+    let limits=null;
+    if(opts.limits){
+      const L=inp.op.limits; // {muLow,muHigh,rhoLow,rhoHigh} in %
+      const lo=run(1-L.muLow/100, 1-L.rhoLow/100), hi=run(1+L.muHigh/100, 1+L.rhoHigh/100);
+      limits=base.map((b,i)=>({D:b.D, rihLo:Math.min(lo[i].rih,hi[i].rih), rihHi:Math.max(lo[i].rih,hi[i].rih), poohLo:Math.min(lo[i].pooh,hi[i].pooh), poohHi:Math.max(lo[i].pooh,hi[i].pooh)}));
+    }
+    // compression depth: first depth where RIH cable-head tension <= 0
+    let compression=null; for(const r of base) if(r.rihHead<=0){compression=r.D;break;}
+    const maxPooh=Math.max(...base.map(r=>r.pooh)), maxPoohHead=Math.max(...base.map(r=>r.poohHead));
+    const minRih=Math.min(...base.map(r=>r.rih)), minRihHead=Math.min(...base.map(r=>r.rihHead));
+    const last=base[base.length-1];
+    return {grid, rows:base, limits, maxD, compression, maxPooh, maxPoohHead, minRih, minRihHead, tdPooh:last.pooh, tdRih:last.rih, sv,
+            overpull: inp.wire.maxTension};
+  }
+
+  /* Special calculations */
+  function specialCalc(inp, res){
+    const wire=inp.wire;
+    // Weak point window: must exceed max expected POOH at cable head with margin,
+    // and must break before surface tension reaches the wire's max working tension.
+    const cableAbove = res.tdPooh - res.rows[res.rows.length-1].poohHead; // cable contribution at TD
+    const wpMax = wire.maxTension - cableAbove;           // pull at head when surface hits max tension
+    const wpMin = res.maxPoohHead*1.25;                    // 25% margin over expected cable-head POOH
+    // Minimal tool weight: smallest total string weight (air) keeping RIH cable head > margin along the well
+    const margin = inp.op.toolMargin ?? 20;
+    const scaleTools = f=> ({...inp, tools: inp.tools.map(t=>({...t, wt:t.wt*f}))});
+    const W0=inp.tools.reduce((s,t)=>s+t.wt,0);
+    let lo=0.01, hi=10, best=null;
+    for(let i=0;i<30;i++){
+      const f=(lo+hi)/2; const r=calculate(scaleTools(f));
+      if(r.minRihHead>=margin && r.minRih>0){hi=f;best=f;} else lo=f;
+    }
+    return {wpMin, wpMax, wpOk: wpMax>wpMin, minToolWeight: best? best*W0: null, margin, W0};
+  }
+
+  /* .rpr binary writer — format reverse‑engineered from SmartOffice output:
+     128‑byte header: 'rpr\0', pad, int32 unixTime @8, int32 100 @12, 0 @16, int32 recSize=28 @20, int32 count @24, zero pad.
+     Records: int32 depth[mm], RIH[g], POOH[g], RIHlow, RIHhigh, POOHlow, POOHhigh. Little endian. */
+  function writeRpr(res){
+    const rows=res.rows, n=rows.length;
+    const buf=new ArrayBuffer(128+28*n); const dv=new DataView(buf);
+    dv.setUint8(0,0x72);dv.setUint8(1,0x70);dv.setUint8(2,0x72);
+    dv.setInt32(8,Math.floor(Date.now()/1000),true); dv.setInt32(12,100,true); dv.setInt32(20,28,true); dv.setInt32(24,n,true);
+    rows.forEach((r,i)=>{
+      const L=res.limits? res.limits[i]: null; const o=128+28*i;
+      const v=[r.D*1000, r.rih*1000, r.pooh*1000, (L?L.rihLo:r.rih)*1000, (L?L.rihHi:r.rih)*1000, (L?L.poohLo:r.pooh)*1000, (L?L.poohHi:r.pooh)*1000];
+      v.forEach((x,k)=>dv.setInt32(o+4*k, Math.round(x), true));
+    });
+    return buf;
+  }
+  function readRpr(buf){
+    const dv=new DataView(buf); const n=dv.getInt32(24,true); const rs=dv.getInt32(20,true)||28; const out=[];
+    for(let i=0;i<n;i++){const o=128+rs*i; out.push({D:dv.getInt32(o,true)/1000, rih:dv.getInt32(o+4,true)/1000, pooh:dv.getInt32(o+8,true)/1000, rihLo:dv.getInt32(o+12,true)/1000, rihHi:dv.getInt32(o+16,true)/1000, poohLo:dv.getInt32(o+20,true)/1000, poohHi:dv.getInt32(o+24,true)/1000});}
+    return {time:new Date(dv.getInt32(8,true)*1000), rows:out};
+  }
+  return {calculate, specialCalc, writeRpr, readRpr, surveyFn};
+})();
+
+/* ===================== Reference / seed data (from LOC1_WELL1 report) ===================== */
+const SEED = {
+  op:{ id:'ASEP', user:'', comments:'', fluidRih:0, fluidPooh:0, gasRih:20, gasPooh:20, speedRih:50, speedPooh:50, whpRih:23.8, whpPooh:23.8, sbfRih:20, sbfPooh:20,
+       wpLow:0, wpHigh:0, useWp:false, maxDepth:0, limits:{muLow:10,muHigh:10,rhoLow:5,rhoHigh:5}, toolMargin:20 },
+  well:{ loc:'LOC1', name:'WELL1', depthRef:'bottom',
+    survey:[[0,0,0],[15,0.2,0],[390,7,357],[740,25.1,340],[865,28.4,340],[1115,36.7,340],[1166,38,340],[1490,31.7,340],[1540,35,340],[1550,33.88,352.5],[1575,34.7,352.8],[1600,35.37,353.8],[1625,35.6,355.5],[1650,35.74,356.9],[1675,35.91,358.1],[1700,35.75,0.2],[1715,35.37,1],[1725,35.37,1.4],[1750,34.94,2.7],[1775,34.45,4.1],[1800,34.14,5.7],[1825,33.82,7.1],[1840,33.74,8.5],[1850,33.74,8.9],[1875,33.96,10.4],[1900,34.18,11.6],[1925,34.46,13.1],[1950,35.6,13.4],[1975,36.91,13.5],[2000,38.25,14.1],[2025,39.42,14],[2050,40.33,14.5],[2075,40.27,14.8],[2100,40.27,15],[2125,40.24,15.6],[2150,40.11,15.8],[2175,39.91,16.1],[2200,40.14,16.3],[2215,40.22,16.5],[2225,40.22,16.6],[2250,40.27,16.7],[2275,40.24,16.6],[2300,40.31,16.9],[2325,40.31,17],[2350,40.37,16.8],[2375,40.41,17.3],[2400,40.11,17.1],[2425,39.88,17.4],[2450,39.93,17.4],[2475,39.75,17.3],[2500,39.71,17.2],[2525,39.65,17.4],[2550,39.77,17.4],[2575,39.76,17.6],[2590,39.47,17.8],[2600,39.47,17.9],[2625,39.51,18.2],[2650,40.03,17.9],[2675,40.48,18.2],[2965,38.1,3],[3242,37.5,0],[3340,3,0],[3349,37.5,0],[3540,25,0]].map(a=>({md:a[0],inc:a[1],azi:a[2]})),
+    geometry:[{top:0,desc:'10 3/4"-40.50-0.009',kind:'Casing',len:304.80,id:9.950},{top:304.80,desc:'X-Over',kind:'Component',len:3.05,id:0},{top:307.85,desc:'6 5/8"-20.00-0.007',kind:'Casing',len:3232.15,id:6.049}],
+    sections:[{name:'Section1',top:0,bottom:3540,type:'natural gas',rho:0,flowRih:0,flowPooh:20}] },
+  wires:[
+    {name:'Slammer', supplier:'', dia:0.219, breaking:2200, maxTension:1320, wAir:148.8, wH2O:128.0, stretch:2.70, note:'7/32" braided — report values'},
+    {name:'Camesa 4H18RPP', supplier:'Camesa', dia:0.1875, breaking:1406, maxTension:703, wAir:125.0, wH2O:102.7, stretch:4.78, note:'3/16" braided — report values'},
+    {name:'0.108" GD31Mo slickline (example)', supplier:'', dia:0.108, breaking:934, maxTension:560, wAir:46.4, wH2O:40.5, stretch:4.23, note:'computed from wire area; verify against supplier sheet'},
+    {name:'0.125" GD31Mo slickline (example)', supplier:'', dia:0.125, breaking:1225, maxTension:735, wAir:62.2, wH2O:54.3, stretch:3.16, note:'computed from wire area; verify against supplier sheet'}
+  ],
+  toolLib:[['Kabelhode',0.32,1.57,0,1.4],['ART',0.70,1.97,0,33],['Welltech Stroker med',6.41,4.72,0,90],['X-over',0.20,2.36,0,4],['X-over 2,5',0.13,2.36,0,4],['Magnetic Marker sub',0.30,1.97,0,3],['X-over 2',0.20,1.97,0,4],['Deploymentbar',1.52,1.97,0,18],['X-over 2,7',0.20,2.76,0,4],['Heavy duty accelerator',2.22,2.76,0,58],['Heavy Duty Stem',0.91,2.76,0,24],['Heavy Duty Spring Jar',1.95,2.76,0,36],['Heavy duty Tubular jar',2.21,2.76,0,30],['X-over 2,7 1,7',0.17,2.76,0,4],['Heavy Duty Pulling Tool',0.55,3.94,0,15],['Rope socket 1.5"',0.25,1.50,0,2.5],['Stem 1.5" x 5ft',1.52,1.50,0,21],['Stem 1.5" x 3ft',0.91,1.50,0,12.5],['Knuckle joint 1.5"',0.30,1.50,0,2.5],['Spang jar 1.5"',1.50,1.50,0,14],['Gauge cutter 2.25"',0.35,2.25,0,2.5]].map(a=>({name:a[0],len:a[1],od:a[2],idd:a[3],wt:a[4],rollers:false,rollersPct:0,knuckle:false,color:''})),
+  toolStrings:{
+    'Stroker':['Kabelhode','ART','Welltech Stroker med','X-over','X-over 2,5','Magnetic Marker sub','X-over 2','Deploymentbar','X-over 2,7','Heavy duty accelerator','Heavy duty accelerator','Heavy Duty Stem','Heavy Duty Spring Jar','Heavy duty Tubular jar','X-over 2,7','X-over 2,7 1,7','Kabelhode','Heavy Duty Pulling Tool'],
+    'Deploymentbar only (rpr calibration case)':['Deploymentbar'],
+    'SLK drift run 1.5"':['Rope socket 1.5"','Stem 1.5" x 5ft','Stem 1.5" x 5ft','Knuckle joint 1.5"','Spang jar 1.5"','Gauge cutter 2.25"']
+  },
+  friction:{def:0.20, wire:0.20, factor:1.0, tool:{}}
+};
+// SmartOffice LOC1_WELL1.rpr (decoded) — calibration case: Deploymentbar 18 kg, Slammer, gas, WHP 23.8, SBF 20
+const REF_RPR_B64 = "cnByAAAAAABvOQxrZAAAAAAAAAAcAAAARgAAAA==";
+const REF_RPR = [[0,-25784,14216,0,0,14206,14226],[15000,-23558,16452,0,0,16442,16462],[303800,18081,60186,17978,18183,60078,60294],[304800,18225,60338,18122,18328,60229,60446],[305800,18369,60489,18266,18472,60380,60598],[306849,18520,60648,18417,18624,60539,60757],[307849,18665,60799,18561,18769,60690,60909],[308849,18809,60951,18705,18913,60841,61061],[390000,30487,73807,30353,30621,73606,74008],[740000,73599,127342,73060,74139,126482,128208],[865000,88399,146042,87703,89094,144917,147179],[1115000,114805,184722,113762,115848,182636,186839],[1166000,120091,192583,118977,121206,190257,194952],[1490000,156868,251027,155327,158410,246701,255463],[1540000,162287,259638,160678,163897,255025,264368],[1550000,160501,261388,158651,165011,256716,266179],[1575000,163128,265711,161236,165030,260895,270650],[1600000,165729,269992,163795,167674,265034,275078],[1625000,168321,274259,166345,170309,269160,279490],[1650000,170909,278517,168890,172938,273277,283893],[1675000,173490,282765,171429,175562,277385,288285],[1700000,176077,287023,173974,178192,281502,292689],[1715000,177638,289593,175510,179778,283986,295346],[1725000,178679,291306,176534,180836,285643,297118],[1750000,181298,295616,179111,183497,289809,301575],[1775000,183935,299956,181706,186177,294005,306065],[1800000,186584,304316,184313,188868,298218,310576],[1825000,189245,308695,186932,191571,302450,315107],[1840000,190844,311326,188506,193195,304992,317829],[1850000,191909,313079,189554,194277,306687,319766],[1875000,194564,317735,192167,196974,311044,324636],[1900000,197211,322395,194772,199663,315518,329490],[1925000,199846,327035,197365,202341,319973,334322],[1950000,202437,331598,199914,204974,324355,339072],[1975000,204977,336071,202412,207557,328652,343728],[2000000,207465,340452,204857,210087,332863,348285],[2025000,209907,344751,207257,212572,336997,352756],[2050000,212313,348988,209621,215021,341071,357161],[2075000,214722,353230,211988,217472,345150,361572],[2100000,217132,357472,214355,219924,349229,365982],[2125000,219542,361716,216723,222377,353310,370394],[2150000,221958,365969,219096,224835,357400,374816],[2175000,224381,370259,221477,227301,361511,379295],[2200000,226795,374554,223849,229758,365637,383765],[2215000,228242,377128,225270,231230,368109,386444],[2225000,229206,378844,226217,232211,369757,388230],[2250000,231615,383130,228584,234663,373874,392691],[2275000,234025,387418,230952,237116,377994,397154],[2300000,236433,391701,233317,239566,382108,401624],[2325000,238840,396037,235682,242016,386247,406163],[2350000,241245,400506,238045,244463,390497,410862],[2375000,243649,405006,240406,246910,394797,415569],[2400000,246065,409570,242780,249368,399141,420367],[2425000,248489,414189,245162,251835,403547,425208],[2450000,250912,418805,247543,254301,407951,430045],[2475000,253342,423434,249930,256773,412366,434897],[2500000,255774,428066,252319,259247,416785,439765],[2525000,258208,432763,254711,261724,421244,444702],[2550000,260637,437458,257097,264195,425717,449630],[2575000,263066,442175,259485,266668,430194,454601],[2590000,264531,445034,260369,268158,432915,457611],[2600000,264988,446942,261325,269151,434728,459628],[2625000,267420,451734,263714,271148,439273,464665],[2650000,269831,456484,266082,273602,443791,469659],[2675000,272227,461204,268435,276041,448280,474620],[2965000,297838,518069,293306,302411,502336,534430],[3242000,323082,572922,316560,328335,554452,592159],[3340000,332096,601284,326454,337809,580973,622493],[3349000,332984,603098,327324,338716,582698,624403],[3539000,339483,657218,332502,346626,632886,682799]];
+
+/* ===================== App state ===================== */
+const clone=o=>JSON.parse(JSON.stringify(o));
+let S = { op:clone(SEED.op), well:clone(SEED.well), wires:clone(SEED.wires), wireName:'Slammer', toolLib:clone(SEED.toolLib), toolStrings:clone(SEED.toolStrings), tsName:'Stroker', friction:clone(SEED.friction) };
+let RES=null, tab='tension', refRows=null, refLabel='LOC1_WELL1.rpr (SmartOffice)';
+refRows = REF_RPR.map(r=>({D:r[0]/1000,rih:r[1]/1000,pooh:r[2]/1000,rihLo:r[3]/1000,rihHi:r[4]/1000,poohLo:r[5]/1000,poohHi:r[6]/1000}));
+const $=id=>document.getElementById(id);
+const fmt=(x,d=1)=>x==null||isNaN(x)?'—':Number(x).toFixed(d);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let unit='m';
+const U={ len:x=>unit==='m'?x:x*3.28084, lenU:()=>unit==='m'?'m':'ft', f:x=>unit==='m'?x:x*2.20462, fU:()=>unit==='m'?'kg':'lbf' };
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),2200);}
+
+function currentWire(){return S.wires.find(w=>w.name===S.wireName)||S.wires[0];}
+function currentTools(){return (S.toolStrings[S.tsName]||[]).map(n=>clone(S.toolLib.find(t=>t.name===n)||{name:n,len:1,od:1,idd:0,wt:0.1}));}
+function inputs(){ return {op:S.op, well:S.well, wire:currentWire(), tools:currentTools(), sections:S.well.sections, depthRef:S.well.depthRef, friction:S.friction}; }
+
+function refreshSide(){
+  const w=currentWire(), ts=currentTools(), L=ts.reduce((s,t)=>s+t.len,0), W=ts.reduce((s,t)=>s+t.wt,0), od=Math.max(0,...ts.map(t=>t.od));
+  $('vOp').textContent=S.op.id; $('sOp').textContent=`WHP ${S.op.whpRih}/${S.op.whpPooh} kg · SBF ${S.op.sbfRih}/${S.op.sbfPooh} kg · ${S.op.speedRih}/${S.op.speedPooh} m/min`;
+  $('vLoc').textContent=S.well.loc; $('vWell').textContent=S.well.name; $('projTitle').textContent=`${S.well.loc} · ${S.well.name}`;
+  const sv=RP.surveyFn(S.well.survey); const mx=Math.max(...sv.dls); const mi=sv.dls.indexOf(mx);
+  $('sWell').textContent=`TD ${fmt(sv.td,0)} m · ${S.well.survey.length} stations · max DLS ${fmt(mx,1)}°/30m @ ${fmt(S.well.survey[mi].md,0)} m · ref: ${S.well.depthRef}`;
+  $('vWire').textContent=w.name; $('sWire').textContent=`Ø${w.dia}" · BL ${w.breaking} kg · max ${w.maxTension} kg · ${w.wAir} kg/km air`;
+  $('vTs').textContent=S.tsName; $('sTs').textContent=`${ts.length} tools · ${fmt(L,2)} m · ${fmt(W,1)} kg · max OD ${fmt(od,2)}"`;
+  $('vFr').textContent=`${S.friction.def.toFixed(2)} default · ×${(S.friction.factor||1).toFixed(2)}`;
+}
+
+/* ===================== Calculate / KPIs ===================== */
+function calc(withLimits){
+  const t0=performance.now();
+  try{ RES=RP.calculate(inputs(),{limits:withLimits}); }catch(e){ console.error(e); $('status').textContent='Calculation error: '+e.message; return; }
+  const w=currentWire(); const ms=(performance.now()-t0).toFixed(0);
+  $('status').innerHTML=`Calculated ${RES.rows.length} depth points to ${fmt(RES.maxD,0)} m in ${ms} ms${withLimits?' with tension limits':''}. Engine: soft‑string, N = |w·sinθ·Δs ± T·DLS|, 1 m steps.`;
+  const k=[]; const kp=(l,n,c='')=>k.push(`<div class="kpi ${c}"><div class="l">${l}</div><div class="n">${n}</div></div>`);
+  const pct=RES.maxPooh/w.maxTension*100;
+  kp('Max POOH @ surface',`${fmt(U.f(RES.maxPooh),0)} ${U.fU()}`, pct>100?'bad':pct>85?'warn':'ok');
+  kp('% of max. tension',`${fmt(pct,0)} %`, pct>100?'bad':pct>85?'warn':'ok');
+  kp('RIH @ TD / POOH @ TD',`${fmt(U.f(RES.tdRih),0)} / ${fmt(U.f(RES.tdPooh),0)}`);
+  kp('Min RIH cable head',`${fmt(U.f(RES.minRihHead),0)} ${U.fU()}`, RES.minRihHead<=0?'bad':RES.minRihHead<20?'warn':'ok');
+  kp('Compression at', RES.compression==null?'—':`${fmt(U.len(RES.compression),0)} ${U.lenU()}`, RES.compression==null?'ok':'bad');
+  kp('Stretch @ TD (RIH/POOH)',`${fmt(U.len(RES.rows.at(-1).stRih),2)} / ${fmt(U.len(RES.rows.at(-1).stPooh),2)} ${U.lenU()}`);
+  $('kpis').innerHTML=k.join('');
+  const m=[]; const ts=currentTools(); const od=Math.max(0,...ts.map(t=>t.od));
+  for(const g of S.well.geometry) if(g.id>0 && od>=g.id) m.push(`<div class="msg bad">Tool OD ${fmt(od,2)}" ≥ ID ${fmt(g.id,3)}" of ${esc(g.desc)} (top ${g.top} m).</div>`);
+  if(pct>100) m.push(`<div class="msg bad">Predicted POOH exceeds wire maximum tension (${w.maxTension} kg). Reduce depth/weight or change wire.</div>`);
+  if(RES.compression!=null) m.push(`<div class="msg bad">Tool string goes into compression at ${fmt(RES.compression,0)} m — will not run in under own weight below this point (see Tractor Pull).</div>`);
+  if(S.op.useWp && S.op.wpHigh>0 && RES.maxPoohHead>S.op.wpLow) m.push(`<div class="msg">Expected cable‑head POOH ${fmt(RES.maxPoohHead,0)} kg exceeds weak point low value ${S.op.wpLow} kg.</div>`);
+  if(S.op.fluidRih||S.op.fluidPooh) m.push(`<div class="msg">Fluid flow drag is not modelled in this prototype (flow rates are recorded for the report only).</div>`);
+  if(!m.length) m.push(`<div class="msg ok">No limit violations.</div>`);
+  $('msgs').innerHTML=m.join('');
+  draw();
+}
+
+/* ===================== Charts ===================== */
+const cv=$('cv'), ctx=cv.getContext('2d');
+function draw(){
+  const W=cv.width,H=cv.height; ctx.clearRect(0,0,W,H); ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H);
+  const w=currentWire();
+  const titles={tension:'Tension - Depth',chead:'Cable Head Tension - Depth',stretch:'Stretch - Depth',tractor:'Tractor Pull - Depth',well3d:'Well Path (vertical section / plan)'};
+  const xl={tension:`Tension (${U.fU()})`,chead:`Cable Head Tension (${U.fU()})`,stretch:`Stretch (${U.lenU()})`,tractor:`Min. pull force RIH (${U.fU()})`};
+  const L=110,Rr=60,Tt=70,B=90; const pw=W-L-Rr, ph=H-Tt-B;
+  ctx.font='bold 24px system-ui'; ctx.fillStyle='#111'; ctx.textAlign='center'; ctx.fillText(titles[tab],W/2,40);
+  if(tab==='well3d'){ drawWell(L,Tt,pw,ph); return; }
+  let series=[], vlines=[], band=null;
+  const rows=RES?RES.rows:[]; const yl=`Tool depth (${U.lenU()})`;
+  if(tab==='tension'){ series=[{n:'RIH',c:getCss('--rih'),pts:rows.map(r=>[U.f(r.rih),U.len(r.D)])},{n:'POOH',c:getCss('--pooh'),pts:rows.map(r=>[U.f(r.pooh),U.len(r.D)])}];
+    vlines=[{n:'Max. Tens.',c:getCss('--maxt'),x:U.f(w.maxTension)},{n:'Br. Load',c:getCss('--brk'),x:U.f(w.breaking)}];
+    if(S.op.useWp&&S.op.wpLow>0) vlines.push({n:'Weak Pt Low',c:'#b7791f',x:U.f(S.op.wpLow),dash:true});
+    if(S.op.useWp&&S.op.wpHigh>0) vlines.push({n:'Weak Pt High',c:'#b7791f',x:U.f(S.op.wpHigh),dash:true});
+    if(RES&&RES.limits) band={rih:RES.limits.map(l=>[U.f(l.rihLo),U.f(l.rihHi),U.len(l.D)]),pooh:RES.limits.map(l=>[U.f(l.poohLo),U.f(l.poohHi),U.len(l.D)])};
+    if($('ckRef').checked&&refRows){ series.push({n:'RIH ref',c:getCss('--rih'),dash:true,pts:refRows.map(r=>[U.f(r.rih),U.len(r.D)])},{n:'POOH ref',c:getCss('--pooh'),dash:true,pts:refRows.map(r=>[U.f(r.pooh),U.len(r.D)])}); }
+  } else if(tab==='chead'){ series=[{n:'RIH',c:getCss('--rih'),pts:rows.map(r=>[U.f(r.rihHead),U.len(r.D)])},{n:'POOH',c:getCss('--pooh'),pts:rows.map(r=>[U.f(r.poohHead),U.len(r.D)])}];
+  } else if(tab==='stretch'){ series=[{n:'RIH',c:getCss('--rih'),pts:rows.map(r=>[U.len(r.stRih),U.len(r.D)])},{n:'POOH',c:getCss('--pooh'),pts:rows.map(r=>[U.len(r.stPooh),U.len(r.D)])}];
+  } else if(tab==='tractor'){ series=[{n:'Min. pull RIH',c:getCss('--rih'),pts:rows.map(r=>[U.f(r.tractor),U.len(r.D)])}]; }
+  // ranges
+  let xs=[0], ys=[0];
+  series.forEach(s=>s.pts.forEach(p=>{xs.push(p[0]);ys.push(p[1]);})); vlines.forEach(v=>xs.push(v.x));
+  if(band){band.rih.concat(band.pooh).forEach(p=>{xs.push(p[0],p[1]);});}
+  if(!RES){ xs=[0,1.2]; ys=[0,1.2]; }
+  const over = $('ckOver').checked && tab==='tension' && RES;
+  if(over) xs.push(U.f(w.maxTension));
+  const nx=nice(Math.min(...xs),Math.max(...xs)), ny=nice(0,Math.max(...ys));
+  const X=x=>L+(x-nx.lo)/(nx.hi-nx.lo)*pw, Y=y=>Tt+(y-ny.lo)/(ny.hi-ny.lo)*ph;
+  // frame & grid
+  ctx.strokeStyle='#000';ctx.lineWidth=1.5;ctx.strokeRect(L,Tt,pw,ph);
+  ctx.font='20px system-ui';ctx.fillStyle='#111';ctx.lineWidth=1;
+  for(let v=nx.lo;v<=nx.hi+1e-9;v+=nx.step){const x=X(v);ctx.beginPath();ctx.moveTo(x,Tt+ph);ctx.lineTo(x,Tt+ph-8);ctx.moveTo(x,Tt);ctx.lineTo(x,Tt+8);ctx.stroke();ctx.textAlign='center';ctx.fillText(trim(v),x,Tt+ph+28);
+    for(let m=1;m<5;m++){const xm=X(v+nx.step*m/5); if(xm>L+pw)break; ctx.beginPath();ctx.moveTo(xm,Tt+ph);ctx.lineTo(xm,Tt+ph-4);ctx.moveTo(xm,Tt);ctx.lineTo(xm,Tt+4);ctx.stroke();}}
+  for(let v=ny.lo;v<=ny.hi+1e-9;v+=ny.step){const y=Y(v);ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(L+8,y);ctx.moveTo(L+pw,y);ctx.lineTo(L+pw-8,y);ctx.stroke();ctx.textAlign='right';ctx.fillText(trim(v),L-10,y+7);
+    for(let m=1;m<5;m++){const ym=Y(v+ny.step*m/5); if(ym>Tt+ph)break; ctx.beginPath();ctx.moveTo(L,ym);ctx.lineTo(L+4,ym);ctx.moveTo(L+pw,ym);ctx.lineTo(L+pw-4,ym);ctx.stroke();}}
+  ctx.font='bold 22px system-ui';ctx.textAlign='center';ctx.fillText(xl[tab],L+pw/2,H-18);
+  ctx.save();ctx.translate(26,Tt+ph/2);ctx.rotate(-Math.PI/2);ctx.fillText(yl,0,0);ctx.restore();
+  // band
+  if(band){ ctx.fillStyle='rgba(243,181,98,.35)'; [band.rih,band.pooh].forEach(b=>{ctx.beginPath(); b.forEach((p,i)=>i?ctx.lineTo(X(p[0]),Y(p[2])):ctx.moveTo(X(p[0]),Y(p[2]))); for(let i=b.length-1;i>=0;i--)ctx.lineTo(X(b[i][1]),Y(b[i][2])); ctx.closePath();ctx.fill();}); }
+  // vlines
+  vlines.forEach(v=>{ctx.strokeStyle=v.c;ctx.lineWidth=2.5;ctx.setLineDash(v.dash?[8,6]:[]);ctx.beginPath();ctx.moveTo(X(v.x),Tt);ctx.lineTo(X(v.x),Tt+ph);ctx.stroke();ctx.setLineDash([]);});
+  // series
+  series.forEach(s=>{ctx.strokeStyle=s.c;ctx.lineWidth=s.dash?1.5:2;ctx.setLineDash(s.dash?[5,5]:[]);ctx.beginPath();s.pts.forEach((p,i)=>i?ctx.lineTo(X(p[0]),Y(p[1])):ctx.moveTo(X(p[0]),Y(p[1])));ctx.stroke();ctx.setLineDash([]);});
+  // overpull
+  if(over){const last=RES.rows.at(-1);const y=Y(U.len(last.D));ctx.strokeStyle=getCss('--pooh');ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(X(U.f(last.pooh)),y);ctx.lineTo(X(U.f(w.maxTension)),y);ctx.stroke();
+    ctx.fillStyle='#000';ctx.font='20px system-ui';ctx.textAlign='left';const ax=X(U.f(w.maxTension));ctx.beginPath();ctx.moveTo(ax+60,y);ctx.lineTo(ax+8,y);ctx.stroke();ctx.beginPath();ctx.moveTo(ax+8,y);ctx.lineTo(ax+20,y-6);ctx.lineTo(ax+20,y+6);ctx.fill();ctx.fillText('OverPull',ax+66,y+7);}
+  // legend
+  const lg=series.map(s=>`<span><i style="border-color:${s.c};${s.dash?'border-top-style:dashed':''}"></i>${esc(s.n)}</span>`).concat(vlines.map(v=>`<span><i style="border-color:${v.c}"></i>${esc(v.n)}</span>`));
+  if(band) lg.push(`<span><i style="border-color:#f3b562;border-top-width:8px"></i>Limits band</span>`);
+  $('legend').innerHTML=lg.join('');
+  if(!RES){ctx.fillStyle='#888';ctx.font='18px system-ui';ctx.textAlign='center';ctx.fillText('No results yet — press Calculate',L+pw/2,Tt+ph/2);}
+}
+function drawWell(L,Tt,pw,ph){
+  const sv=RP.surveyFn(S.well.survey); const st=S.well.survey;
+  // vertical section (horizontal displacement vs TVD) + plan view
+  let n=0,e=0; const pts=[{h:0,tvd:0,n:0,e:0}];
+  for(let i=1;i<st.length;i++){const a=st[i-1],b=st[i];const dm=b.md-a.md;const im=(a.inc+b.inc)/2*Math.PI/180,am=(a.azi+b.azi)/2*Math.PI/180;n+=dm*Math.sin(im)*Math.cos(am);e+=dm*Math.sin(im)*Math.sin(am);pts.push({tvd:sv.tvd[i],n,e,h:Math.hypot(n,e)});}
+  const hmax=Math.max(1,...pts.map(p=>p.h)), tmax=sv.tvd.at(-1);
+  const w1=pw*0.6, X=h=>L+h/Math.max(hmax,tmax*0.3)*(w1-20), Y=t=>Tt+t/tmax*ph;
+  ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.strokeRect(L,Tt,w1,ph);
+  ctx.font='16px system-ui';ctx.fillStyle='#111';ctx.textAlign='center';ctx.fillText('Vertical section — displacement (m) vs TVD (m)',L+w1/2,Tt-10);
+  ctx.strokeStyle=getCss('--acc');ctx.lineWidth=3;ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(X(p.h),Y(p.tvd)):ctx.moveTo(X(p.h),Y(p.tvd)));ctx.stroke();
+  // geometry bands
+  S.well.geometry.forEach(g=>{if(g.kind!=='Casing')return; ctx.fillStyle='rgba(11,110,122,.08)'; const y0=Y(tvdAt(sv,st,g.top)),y1=Y(tvdAt(sv,st,g.top+g.len)); ctx.fillRect(L+1,y0,w1-2,y1-y0); ctx.fillStyle='#333';ctx.textAlign='left';ctx.font='13px system-ui';ctx.fillText(g.desc,L+8,y0+16);});
+  // DLS hotspots
+  st.forEach((s,i)=>{ if(sv.dls[i]>3){ ctx.fillStyle=getCss('--rih'); ctx.beginPath(); ctx.arc(X(pts[i].h),Y(pts[i].tvd),5,0,7);ctx.fill(); ctx.font='12px system-ui'; ctx.fillStyle='#700';ctx.textAlign='left';ctx.fillText(`${sv.dls[i].toFixed(1)}°/30m @ ${s.md}`,X(pts[i].h)+8,Y(pts[i].tvd)+4);} });
+  ctx.fillStyle='#111';ctx.textAlign='right';ctx.font='14px system-ui';for(let t=0;t<=tmax;t+=500){ctx.fillText(t,L-8,Y(t)+5);}
+  // plan view
+  const L2=L+w1+40, w2=pw-w1-40; const r=Math.max(1,...pts.map(p=>Math.max(Math.abs(p.n),Math.abs(p.e)))); const cx=L2+w2/2, cy=Tt+ph/2, sc=(Math.min(w2,ph)/2-10)/r;
+  ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.strokeRect(L2,Tt,w2,ph);ctx.fillStyle='#111';ctx.textAlign='center';ctx.font='16px system-ui';ctx.fillText('Plan view (N up)',L2+w2/2,Tt-10);
+  ctx.strokeStyle='#bbb';ctx.beginPath();ctx.moveTo(L2,cy);ctx.lineTo(L2+w2,cy);ctx.moveTo(cx,Tt);ctx.lineTo(cx,Tt+ph);ctx.stroke();
+  ctx.strokeStyle=getCss('--pooh');ctx.lineWidth=3;ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(cx+p.e*sc,cy-p.n*sc):ctx.moveTo(cx+p.e*sc,cy-p.n*sc));ctx.stroke();
+  ctx.fillStyle='#111';ctx.font='13px system-ui';ctx.fillText(`TD ${sv.td} m MD · ${tmax.toFixed(0)} m TVD · closure ${pts.at(-1).h.toFixed(0)} m`,L2+w2/2,Tt+ph+24);
+  $('legend').innerHTML='<span><i style="border-color:var(--acc)"></i>Well path</span><span><i style="border-color:var(--rih)"></i>DLS > 3°/30m</span>';
+}
+function tvdAt(sv,st,md){ for(let i=1;i<st.length;i++) if(md<=st[i].md){const f=(md-st[i-1].md)/(st[i].md-st[i-1].md||1);return sv.tvd[i-1]+f*(sv.tvd[i]-sv.tvd[i-1]);} return sv.tvd.at(-1);}
+function getCss(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim();}
+function nice(lo,hi){ if(hi-lo<1e-9) hi=lo+1; const span=hi-lo; const p=Math.pow(10,Math.floor(Math.log10(span))); let step=p; for(const m of [1,2,2.5,5,10]) if(span/(p*m)<=6){step=p*m;break;} const nlo=Math.floor(lo/step)*step, nhi=Math.ceil(hi/step)*step; return {lo:nlo,hi:nhi,step}; }
+function trim(v){return (Math.abs(v)<1e-9?0:v).toLocaleString(undefined,{maximumFractionDigits:2});}
+
+/* ===================== Dialog helpers ===================== */
+function dlg(title, body, foot, onOpen){ $('dTitle').textContent=title; $('dBody').innerHTML=body; $('dFoot').innerHTML=foot||'<button class="b p" id="dOk">Close</button>'; $('ov').classList.add('on'); if(onOpen)onOpen(); const ok=$('dOk'); if(ok)ok.onclick=closeDlg; }
+function closeDlg(){ $('ov').classList.remove('on'); refreshSide(); }
+$('dClose').onclick=closeDlg;
+const num=(id,label,val,step='any',extra='')=>`<div class="f"><label>${label}</label><input type="number" id="${id}" value="${val}" step="${step}" ${extra}></div>`;
+const txt=(id,label,val)=>`<div class="f"><label>${label}</label><input type="text" id="${id}" value="${esc(val)}"></div>`;
+
+/* ---- Operation Inputs ---- */
+function dlgOp(){
+  const o=S.op;
+  dlg('Operation Inputs', `
+   <div class="grid2">${txt('o_id','Operation inputs ID',o.id)}${txt('o_user','User name',o.user)}</div>
+   <fieldset style="margin-top:10px"><legend>RIH / POOH</legend><div class="grid3">
+    ${num('o_fr','Fluid flow rate RIH (m³/h)',o.fluidRih)}${num('o_fp','Fluid flow rate POOH (m³/h)',o.fluidPooh)}<div class="f"><label>&nbsp;</label><span class="mini">not modelled yet</span></div>
+    ${num('o_gr','Gas flow rate RIH (m³/h)',o.gasRih)}${num('o_gp','Gas flow rate POOH (m³/h)',o.gasPooh)}<div></div>
+    ${num('o_sr','Tool/cable speed RIH (m/min)',o.speedRih)}${num('o_sp','Tool/cable speed POOH (m/min)',o.speedPooh)}<div></div>
+    ${num('o_wr','Well head pressure force RIH (kg)',o.whpRih)}${num('o_wp','Well head pressure force POOH (kg)',o.whpPooh)}<div class="f"><label>&nbsp;</label><span class="mini">P × wire area, as force on the wire</span></div>
+    ${num('o_br','Stuffing box friction RIH (kg)',o.sbfRih)}${num('o_bp','Stuffing box friction POOH (kg)',o.sbfPooh)}<div></div>
+   </div></fieldset>
+   <div class="grid2" style="margin-top:10px">
+    <fieldset><legend>Weak point</legend><div class="grid2">${num('o_wl','Weak point low (kg)',o.wpLow)}${num('o_wh','Weak point high (kg)',o.wpHigh)}</div>
+      <label class="mini" style="display:block;margin-top:8px"><input type="checkbox" id="o_uw" ${o.useWp?'checked':''}> Use weak point (draw on tension chart)</label>
+      ${num('o_md','Max. simulation depth (m, 0 = well TD)',o.maxDepth)}
+      ${num('o_tm','Special calc: min RIH cable‑head margin (kg)',o.toolMargin)}</fieldset>
+    <fieldset><legend>Tension limits (for Limits button)</legend><div class="grid2">
+      ${num('o_ml','Friction coeff. low (%)',o.limits.muLow)}${num('o_mh','Friction coeff. high (%)',o.limits.muHigh)}
+      ${num('o_rl','Density low (%)',o.limits.rhoLow)}${num('o_rh','Density high (%)',o.limits.rhoHigh)}</div></fieldset>
+   </div>
+   <div class="f" style="margin-top:10px"><label>Comments</label><textarea id="o_c" rows="3">${esc(o.comments)}</textarea></div>`,
+   `<button class="b" id="dCancel">Cancel</button><button class="b p" id="dOk2">OK</button>`);
+  $('dCancel').onclick=closeDlg;
+  $('dOk2').onclick=()=>{ const g=id=>+$(id).value||0; Object.assign(S.op,{id:$('o_id').value,user:$('o_user').value,fluidRih:g('o_fr'),fluidPooh:g('o_fp'),gasRih:g('o_gr'),gasPooh:g('o_gp'),speedRih:g('o_sr'),speedPooh:g('o_sp'),whpRih:g('o_wr'),whpPooh:g('o_wp'),sbfRih:g('o_br'),sbfPooh:g('o_bp'),wpLow:g('o_wl'),wpHigh:g('o_wh'),useWp:$('o_uw').checked,maxDepth:g('o_md'),toolMargin:g('o_tm'),limits:{muLow:g('o_ml'),muHigh:g('o_mh'),rhoLow:g('o_rl'),rhoHigh:g('o_rh')},comments:$('o_c').value}); closeDlg(); RES=null; draw(); };
+}
+
+/* ---- Well ---- */
+let wellTab='data', selRow=-1;
+function dlgWell(){
+  const w=S.well;
+  const render=()=>{
+    const sv=RP.surveyFn(w.survey);
+    let body='';
+    if(wellTab==='data'){
+      const mx=Math.max(...sv.dls), mi=sv.dls.indexOf(mx);
+      body=`<div class="split"><div>
+        <div class="toolbar"><button class="b" id="w_add">Add row</button><button class="b" id="w_del">Delete selected</button><button class="b" id="w_imp">Import CSV/TXT…</button><button class="b" id="w_exp">Copy as CSV</button><input type="file" id="w_file" hidden accept=".csv,.txt,.las"><span class="mini">Paste or type MD / Inc / Azi. TVD (tangential) and DLS (*per 100 ft, as SmartOffice) are computed.</span></div>
+        <div class="tscroll"><table class="t" id="w_tbl"><thead><tr><th>#</th><th>Depth [m]</th><th>Inclination [deg]</th><th>Azimuth [deg]</th><th>TVD [m]</th><th>DLS [deg/30m]*</th></tr></thead><tbody>
+        ${w.survey.map((s,i)=>`<tr data-i="${i}" class="${i===selRow?'sel':''}"><td>${i+1}</td><td><input data-k="md" data-i="${i}" value="${s.md}"></td><td><input data-k="inc" data-i="${i}" value="${s.inc}"></td><td><input data-k="azi" data-i="${i}" value="${s.azi}"></td><td>${sv.tvd[i].toFixed(2)}</td><td>${sv.dls[i].toFixed(3)}</td></tr>`).join('')}
+        </tbody></table></div></div>
+        <div><fieldset><legend>Depth ref. tool string</legend><label><input type="radio" name="dref" value="top" ${w.depthRef==='top'?'checked':''}> Top</label> &nbsp; <label><input type="radio" name="dref" value="bottom" ${w.depthRef==='bottom'?'checked':''}> Bottom</label></fieldset>
+        <fieldset style="margin-top:10px"><legend>Max. dogleg severity</legend><div class="f"><input readonly value="${mx.toFixed(3)} deg/30m"></div><div class="f" style="margin-top:6px"><input readonly value="${w.survey[mi].md.toFixed(2)} m"></div></fieldset>
+        <fieldset style="margin-top:10px"><legend>Summary</legend><div class="mini">TD ${sv.td} m MD · ${sv.tvd.at(-1).toFixed(1)} m TVD<br>${w.survey.length} stations · max inc ${Math.max(...w.survey.map(s=>s.inc)).toFixed(1)}°</div></fieldset></div></div>`;
+    } else if(wellTab==='static'){
+      body=`<div class="toolbar"><button class="b" id="g_add">Add casing/tubing</button><button class="b" id="g_addc">Add component</button><button class="b" id="g_del">Delete selected</button><span class="mini">ID is used for tool‑OD clearance checks.</span></div>
+      <div class="tscroll"><table class="t"><thead><tr><th>Top [m]</th><th>Description</th><th>Type</th><th>Length [m]</th><th>Bottom [m]</th><th>ID [inch]</th></tr></thead><tbody>
+      ${w.geometry.map((g,i)=>`<tr data-i="${i}" class="${i===selRow?'sel':''}"><td><input data-g="top" data-i="${i}" value="${g.top}"></td><td><input data-g="desc" data-i="${i}" value="${esc(g.desc)}" style="width:170px;text-align:left"></td><td><select data-g="kind" data-i="${i}"><option ${g.kind==='Casing'?'selected':''}>Casing</option><option ${g.kind==='Tubing'?'selected':''}>Tubing</option><option ${g.kind==='Component'?'selected':''}>Component</option></select></td><td><input data-g="len" data-i="${i}" value="${g.len}"></td><td>${(g.top+g.len).toFixed(2)}</td><td><input data-g="id" data-i="${i}" value="${g.id}"></td></tr>`).join('')}
+      </tbody></table></div>`;
+    } else {
+      body=`<div class="toolbar"><button class="b" id="s_add">Add section</button><button class="b" id="s_del">Delete selected</button><span class="mini">Density drives buoyancy of tools and cable. Gas ≈ 0–150 kg/m³ (pressure dependent), water 1000, brine 1100–1400.</span></div>
+      <div class="tscroll"><table class="t"><thead><tr><th>Section</th><th>Top [m]</th><th>Bottom [m]</th><th>Type</th><th>Density [kg/m³]</th><th>Flow RIH [m³/h]</th><th>Flow POOH [m³/h]</th></tr></thead><tbody>
+      ${w.sections.map((s,i)=>`<tr data-i="${i}" class="${i===selRow?'sel':''}"><td><input data-s="name" data-i="${i}" value="${esc(s.name)}" style="text-align:left"></td><td><input data-s="top" data-i="${i}" value="${s.top}"></td><td><input data-s="bottom" data-i="${i}" value="${s.bottom}"></td><td><select data-s="type" data-i="${i}">${['natural gas','water','brine','oil','nitrogen'].map(t=>`<option ${s.type===t?'selected':''}>${t}</option>`).join('')}</select></td><td><input data-s="rho" data-i="${i}" value="${s.rho}"></td><td><input data-s="flowRih" data-i="${i}" value="${s.flowRih}"></td><td><input data-s="flowPooh" data-i="${i}" value="${s.flowPooh}"></td></tr>`).join('')}
+      </tbody></table></div>`;
+    }
+    $('dBody').innerHTML=`<div class="tabs" style="margin:-6px -8px 10px"><button class="${wellTab==='data'?'on':''}" data-w="data">Data</button><button class="${wellTab==='static'?'on':''}" data-w="static">Geometry (static)</button><button class="${wellTab==='dyn'?'on':''}" data-w="dyn">Geometry (dynamic)</button></div>${body}`;
+    $('dBody').querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{wellTab=b.dataset.w;selRow=-1;render();});
+    $('dBody').querySelectorAll('tr[data-i]').forEach(tr=>tr.onclick=e=>{ if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'){selRow=+tr.dataset.i; $('dBody').querySelectorAll('tr').forEach(t=>t.classList.remove('sel')); tr.classList.add('sel'); return;} selRow=+tr.dataset.i; render(); });
+    $('dBody').querySelectorAll('input[data-k]').forEach(inp=>inp.onchange=()=>{w.survey[+inp.dataset.i][inp.dataset.k]=+inp.value||0; w.survey.sort((a,b)=>a.md-b.md); render();});
+    $('dBody').querySelectorAll('[data-g]').forEach(inp=>inp.onchange=()=>{const g=w.geometry[+inp.dataset.i]; g[inp.dataset.g]= inp.dataset.g==='desc'||inp.dataset.g==='kind'? inp.value : +inp.value||0; render();});
+    $('dBody').querySelectorAll('[data-s]').forEach(inp=>inp.onchange=()=>{const s=w.sections[+inp.dataset.i]; const k=inp.dataset.s; s[k]= k==='name'||k==='type'? inp.value : +inp.value||0; if(k==='type'){ s.rho={ 'natural gas':0,'nitrogen':0,'water':1000,'brine':1150,'oil':850 }[inp.value]; } render();});
+    $('dBody').querySelectorAll('input[name=dref]').forEach(r=>r.onchange=()=>w.depthRef=r.value);
+    const on=(id,f)=>{const e=$(id); if(e)e.onclick=f;};
+    on('w_add',()=>{const last=w.survey.at(-1); w.survey.push({md:last.md+25,inc:last.inc,azi:last.azi}); selRow=w.survey.length-1; render();});
+    on('w_del',()=>{if(selRow>0){w.survey.splice(selRow,1);selRow=-1;render();}});
+    on('w_imp',()=>$('w_file').click());
+    const wf=$('w_file'); if(wf) wf.onchange=()=>{const f=wf.files[0]; if(!f)return; f.text().then(t=>{const rows=parseSurvey(t); if(rows.length>1){w.survey=rows; toast(`Imported ${rows.length} stations`); render();} else toast('No MD/Inc/Azi rows found');});};
+    on('w_exp',()=>copyText('MD,Inc,Azi,TVD,DLS\n'+w.survey.map((s,i)=>`${s.md},${s.inc},${s.azi},${sv.tvd[i].toFixed(2)},${sv.dls[i].toFixed(3)}`).join('\n')));
+    on('g_add',()=>{const b=w.geometry.length?w.geometry.at(-1):{top:0,len:0}; w.geometry.push({top:+(b.top+b.len).toFixed(2),desc:'New casing',kind:'Casing',len:100,id:6.0}); render();});
+    on('g_addc',()=>{const b=w.geometry.length?w.geometry.at(-1):{top:0,len:0}; w.geometry.push({top:+(b.top+b.len).toFixed(2),desc:'Nipple / X-over',kind:'Component',len:0.5,id:0}); render();});
+    on('g_del',()=>{if(selRow>=0){w.geometry.splice(selRow,1);selRow=-1;render();}});
+    on('s_add',()=>{const b=w.sections.at(-1)||{bottom:0}; w.sections.push({name:'Section'+(w.sections.length+1),top:b.bottom,bottom:sv.td,type:'water',rho:1000,flowRih:0,flowPooh:0}); render();});
+    on('s_del',()=>{if(selRow>=0){w.sections.splice(selRow,1);selRow=-1;render();}});
+  };
+  dlg(`Well — ${S.well.loc}_${S.well.name}`, '', `<div class="left">${txt('wl_loc','Location',S.well.loc)}${txt('wl_name','Well name',S.well.name)}</div><button class="b p" id="dOk">Close</button>`, ()=>{render(); $('wl_loc').onchange=e=>S.well.loc=e.target.value; $('wl_name').onchange=e=>S.well.name=e.target.value;});
+  $('dOk').onclick=()=>{RES=null;closeDlg();draw();};
+}
+function parseSurvey(t){
+  const out=[]; t.split(/\r?\n/).forEach(l=>{const p=l.trim().split(/[,;\t ]+/).map(Number); if(p.length>=3&&p.slice(0,3).every(x=>!isNaN(x))) out.push({md:p[0],inc:p[1],azi:p[2]});});
+  out.sort((a,b)=>a.md-b.md); if(out.length&&out[0].md>0) out.unshift({md:0,inc:0,azi:0}); return out;
+}
+
+/* ---- Wire ---- */
+function dlgWire(){
+  const render=()=>{
+    const w=currentWire(); const I={dia:w.dia, bl:(w.breaking*2.20462).toFixed(0), mt:(w.maxTension*2.20462).toFixed(0), wa:(w.wAir*0.671969).toFixed(1), ww:(w.wH2O*0.671969).toFixed(1), st:(w.stretch*0.0003048*1000/1).toFixed(2)};
+    // stretch: m/1000m/5000N  ->  ft/1000ft/1000lbf = m/1000m/5000N * (4448.2/5000)
+    I.st=(w.stretch*4448.22/5000).toFixed(2);
+    $('dBody').innerHTML=`<div class="grid2" style="align-items:end"><div class="f"><label>Wire type</label><select id="wr_sel">${S.wires.map(x=>`<option ${x.name===w.name?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>${txt('wr_sup','Supplier',w.supplier||'')}</div>
+    <table class="t" style="margin-top:12px"><thead><tr><th style="text-align:left">Parameter</th><th>Imperial</th><th></th><th>Metric</th><th></th></tr></thead><tbody>
+    <tr><td>Wire diameter</td><td>${I.dia}</td><td>[inch]</td><td><input data-w="dia" value="${w.dia}" step="0.001" readonly style="color:#888"></td><td>[inch] (${(w.dia*25.4).toFixed(3)} mm)</td></tr>
+    <tr><td>Breaking load</td><td>${I.bl}</td><td>[lbs]</td><td><input data-w="breaking" value="${w.breaking}"></td><td>[kg]</td></tr>
+    <tr><td>Maximum tension</td><td>${I.mt}</td><td>[lbs]</td><td><input data-w="maxTension" value="${w.maxTension}"></td><td>[kg]</td></tr>
+    <tr><td>Wireline weight air</td><td>${I.wa}</td><td>[lbs/1000ft]</td><td><input data-w="wAir" value="${w.wAir}"></td><td>[kg/1000m]</td></tr>
+    <tr><td>Wireline weight H₂O</td><td>${I.ww}</td><td>[lbs/1000ft]</td><td><input data-w="wH2O" value="${w.wH2O}"></td><td>[kg/1000m]</td></tr>
+    <tr><td>Wireline stretch</td><td>${I.st}</td><td>[ft/1000ft/1000lbs]</td><td><input data-w="stretch" value="${w.stretch}"></td><td>[m/1000m/5000N]</td></tr>
+    <tr><td>Diameter (edit)</td><td></td><td></td><td><input data-w="dia" value="${w.dia}" step="0.001"></td><td>[inch]</td></tr>
+    </tbody></table><p class="hint">${esc(w.note||'')}</p>
+    <div class="toolbar" style="margin-top:8px"><button class="b" id="wr_new">Add new wire</button><button class="b" id="wr_del">Delete wire</button><span class="mini">Wire library will live in the hub's equipment tables.</span></div>`;
+    $('wr_sel').onchange=e=>{S.wireName=e.target.value;render();};
+    $('wr_sup').onchange=e=>w.supplier=e.target.value;
+    $('dBody').querySelectorAll('input[data-w]').forEach(i=>i.onchange=()=>{w[i.dataset.w]=+i.value||0;render();});
+    $('wr_new').onclick=()=>{const n='New wire '+(S.wires.length+1); S.wires.push({name:n,supplier:'',dia:0.108,breaking:900,maxTension:540,wAir:46,wH2O:40,stretch:4.2,note:'user entry'}); S.wireName=n; render();};
+    $('wr_del').onclick=()=>{ if(S.wires.length>1){S.wires=S.wires.filter(x=>x.name!==w.name); S.wireName=S.wires[0].name; render();} };
+  };
+  dlg('Wire Type','', `<button class="b p" id="dOk">OK</button>`, render);
+  $('dOk').onclick=()=>{RES=null;closeDlg();draw();};
+}
+
+/* ---- Tool string ---- */
+let tsSel=-1;
+function dlgTs(){
+  const render=()=>{
+    const names=S.toolStrings[S.tsName]||[]; const tools=currentTools();
+    const L=tools.reduce((s,t)=>s+t.len,0), W=tools.reduce((s,t)=>s+t.wt,0), od=Math.max(0,...tools.map(t=>t.od));
+    const sel=tools[tsSel];
+    $('dBody').innerHTML=`<div class="split"><div>
+      <div class="grid2" style="align-items:end"><div class="f"><label>Tool string ID</label><select id="ts_sel">${Object.keys(S.toolStrings).map(k=>`<option ${k===S.tsName?'selected':''}>${esc(k)}</option>`).join('')}</select></div>
+      <div class="toolbar" style="margin:0"><input type="text" id="ts_ren" value="${esc(S.tsName)}" title="Rename string" style="border:1px solid #c9d2da;border-radius:5px;padding:6px 8px;width:150px"><button class="b" id="ts_new">New string</button><button class="b" id="ts_dup">Duplicate</button><button class="b" id="ts_del">Delete string</button></div></div>
+      <div class="split" style="grid-template-columns:1fr 1fr;margin-top:10px">
+        <div><label class="mini">Tool library — click to add (top → bottom order)</label><div class="tscroll" style="max-height:300px"><table class="t"><tbody>${S.toolLib.map((t,i)=>`<tr><td style="text-align:left"><a href="#" data-add="${i}">${esc(t.name)}</a></td><td>${t.len} m</td><td>${t.od}"</td><td>${t.wt} kg</td></tr>`).join('')}</tbody></table></div>
+          <div class="toolbar" style="margin-top:6px"><button class="b" id="tl_new">Add library tool…</button></div></div>
+        <div><label class="mini">String (top → bottom)</label><div class="tscroll" style="max-height:300px"><table class="t"><tbody>${tools.map((t,i)=>`<tr data-i="${i}" class="${i===tsSel?'sel':''}"><td style="text-align:left"><span class="sw" style="background:${t.color||colorFor(t.name)}"></span> ${i+1}. ${esc(t.name)}</td><td>${t.len}</td><td>${t.od}"</td><td>${t.wt}</td></tr>`).join('')}</tbody></table></div>
+          <div class="toolbar" style="margin-top:6px"><button class="b" id="ts_up">↑</button><button class="b" id="ts_dn">↓</button><button class="b" id="ts_rm">Remove</button></div></div>
+      </div>
+      <fieldset style="margin-top:10px"><legend>Selected tool ${sel?('— '+esc(sel.name)):''}</legend>${sel?`<div class="grid3">${num('t_len','Length [m]',sel.len,'0.01')}${num('t_od','Outside diameter [inch]',sel.od,'0.01')}${num('t_id','Inside diameter [inch]',sel.idd,'0.01')}${num('t_wt','Weight [kg]',sel.wt,'0.1')}
+        <div class="f"><label>Rollers</label><label class="mini"><input type="checkbox" id="t_rl" ${sel.rollers?'checked':''}> rollers, reduce friction by <input type="number" id="t_rp" value="${sel.rollersPct||0}" style="width:60px"> %</label></div>
+        <div class="f"><label>Knuckle joint</label><label class="mini"><input type="checkbox" id="t_kj" ${sel.knuckle?'checked':''}> knuckle joint</label></div></div><p class="hint">Edits apply to the library tool (shared by all strings).</p>`:'<span class="mini">Select a tool in the string.</span>'}</fieldset>
+    </div>
+    <div><div class="tsviz" id="tsviz"></div>
+      <fieldset style="margin-top:10px"><legend>Totals</legend><div class="grid2"><div class="f"><label>Total length [m]</label><input readonly value="${L.toFixed(2)}"></div><div class="f"><label>Total weight [kg]</label><input readonly value="${W.toFixed(2)}"></div><div class="f"><label>Max. diameter [inch]</label><input readonly value="${od.toFixed(2)}"></div><div class="f"><label>Tools</label><input readonly value="${tools.length}"></div></div></fieldset></div></div>`;
+    drawTs(tools);
+    $('ts_sel').onchange=e=>{S.tsName=e.target.value;tsSel=-1;render();};
+    $('ts_ren').onchange=e=>{const n=e.target.value.trim(); if(!n||S.toolStrings[n])return; S.toolStrings[n]=names; delete S.toolStrings[S.tsName]; S.tsName=n; render();};
+    $('ts_new').onclick=()=>{const n=promptName('New string'); if(!n)return; S.toolStrings[n]=[]; S.tsName=n; tsSel=-1; render();};
+    $('ts_dup').onclick=()=>{const n=S.tsName+' (copy)'; S.toolStrings[n]=[...names]; S.tsName=n; render();};
+    $('ts_del').onclick=()=>{ if(Object.keys(S.toolStrings).length>1){delete S.toolStrings[S.tsName]; S.tsName=Object.keys(S.toolStrings)[0]; tsSel=-1; render();} };
+    $('dBody').querySelectorAll('[data-add]').forEach(a=>a.onclick=e=>{e.preventDefault(); names.push(S.toolLib[+a.dataset.add].name); S.toolStrings[S.tsName]=names; tsSel=names.length-1; render();});
+    $('dBody').querySelectorAll('tr[data-i]').forEach(tr=>tr.onclick=()=>{tsSel=+tr.dataset.i;render();});
+    $('ts_up').onclick=()=>{if(tsSel>0){[names[tsSel-1],names[tsSel]]=[names[tsSel],names[tsSel-1]];tsSel--;render();}};
+    $('ts_dn').onclick=()=>{if(tsSel>=0&&tsSel<names.length-1){[names[tsSel+1],names[tsSel]]=[names[tsSel],names[tsSel+1]];tsSel++;render();}};
+    $('ts_rm').onclick=()=>{if(tsSel>=0){names.splice(tsSel,1);tsSel=-1;render();}};
+    $('tl_new').onclick=()=>{const n=promptName('New tool'); if(!n)return; S.toolLib.push({name:n,len:1,od:1.5,idd:0,wt:5,rollers:false,rollersPct:0,knuckle:false,color:''}); render();};
+    if(sel){ const lib=S.toolLib.find(t=>t.name===sel.name); const bind=(id,k,isB)=>{$(id).onchange=e=>{lib[k]=isB?e.target.checked:(+e.target.value||0);render();};}; bind('t_len','len');bind('t_od','od');bind('t_id','idd');bind('t_wt','wt');bind('t_rl','rollers',true);bind('t_rp','rollersPct');bind('t_kj','knuckle',true); }
+  };
+  dlg('Tool String','', `<button class="b p" id="dOk">Close</button>`, render);
+  $('dOk').onclick=()=>{RES=null;closeDlg();draw();};
+}
+let _nm=0; function promptName(def){ _nm++; return def+' '+_nm; }
+function colorFor(n){let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))>>>0;return `hsl(${h%360} 60% 50%)`;}
+function drawTs(tools){
+  const box=$('tsviz'); if(!box)return; const L=tools.reduce((s,t)=>s+t.len,0)||1; const od=Math.max(0.5,...tools.map(t=>t.od));
+  const H=360, scale=H/L; let y=10; const parts=tools.map((t,i)=>{const h=Math.max(2,t.len*scale); const w=Math.max(4,t.od/od*34); const r=`<rect x="${50-w/2}" y="${y}" width="${w}" height="${h}" fill="${t.color||colorFor(t.name)}" stroke="#333" stroke-width=".5"><title>${esc(t.name)} · ${t.len} m · ${t.od}" · ${t.wt} kg</title></rect>`; y+=h; return r;}).join('');
+  box.innerHTML=`<svg viewBox="0 0 100 ${H+20}" style="width:100%;height:380px"><line x1="50" y1="0" x2="50" y2="10" stroke="#555" stroke-width="1"/>${parts}</svg>`;
+}
+
+/* ---- Friction ---- */
+function dlgFr(){
+  const f=S.friction; const items=[currentWire().name,...new Set(currentTools().map(t=>t.name))];
+  dlg('Friction Coefficients', `<p class="mini">Coefficients between the wire/tool material and the well surface, per static geometry section. Each value is multiplied by the overwrite factor.</p>
+   <table class="t"><thead><tr><th style="text-align:left">Item</th>${S.well.geometry.map(g=>`<th>${esc(g.desc)}</th>`).join('')}</tr></thead><tbody>
+   ${items.map((n,i)=>`<tr><td>${esc(n)}</td>${S.well.geometry.map(()=>`<td><input data-fr="${i===0?'__wire':n}" value="${(i===0? (f.wire??f.def) : (f.tool[n]??f.def)).toFixed(2)}" step="0.01"></td>`).join('')}</tr>`).join('')}
+   <tr style="color:var(--bad);font-weight:600"><td>Friction coeff. overwrite factor</td>${S.well.geometry.map(()=>`<td><input id="fr_fac" value="${(f.factor||1).toFixed(2)}" step="0.01"></td>`).join('')}</tr></tbody></table>
+   <div class="grid3" style="margin-top:12px">${num('fr_def','Default coefficient',f.def,'0.01')}<div class="f"><label>Presets</label><select id="fr_pre"><option value="">—</option><option value="0.15">Cased hole, water 0.15</option><option value="0.20">Cased hole, dry/gas 0.20</option><option value="0.25">Cased hole, oil-based 0.25</option><option value="0.30">Open hole 0.30</option><option value="0.35">Rough / scale 0.35</option></select></div><div></div></div>
+   <p class="hint">Prototype applies one coefficient per item along the whole well (SmartOffice allows one per casing section — column layout kept so the hub version can store per‑section values).</p>`,
+   `<button class="b p" id="dOk">Save</button>`);
+  const apply=()=>{ $('dBody').querySelectorAll('input[data-fr]').forEach(i=>{const v=+i.value||0; if(i.dataset.fr==='__wire')f.wire=v; else f.tool[i.dataset.fr]=v;}); f.factor=+$('fr_fac').value||1; f.def=+$('fr_def').value||0.2; };
+  $('fr_pre').onchange=e=>{ if(!e.target.value)return; const v=+e.target.value; f.def=v; f.wire=v; f.tool={}; dlgFr(); };
+  $('dBody').querySelectorAll('[id=fr_fac]').forEach(i=>i.oninput=()=>$('dBody').querySelectorAll('[id=fr_fac]').forEach(j=>j.value=i.value));
+  $('dOk').onclick=()=>{apply();RES=null;closeDlg();draw();};
+}
+
+/* ---- Chart data ---- */
+function dlgData(){
+  if(!RES){toast('Calculate first');return;}
+  const r=RES.rows, L=RES.limits;
+  const cols={tension:['Depth (m)','RIH (kg)','POOH (kg)',...(L?['RIH low','RIH high','POOH low','POOH high']:[])], chead:['Depth (m)','RIH (kg)','POOH (kg)'], stretch:['Depth (m)','RIH (m)','POOH (m)'], tractor:['Depth (m)','Min. pull RIH (kg)']}[tab==='well3d'?'tension':tab];
+  const get=(x,i)=>({tension:[x.D,x.rih,x.pooh,...(L?[L[i].rihLo,L[i].rihHi,L[i].poohLo,L[i].poohHi]:[])], chead:[x.D,x.rihHead,x.poohHead], stretch:[x.D,x.stRih,x.stPooh], tractor:[x.D,x.tractor]}[tab==='well3d'?'tension':tab]);
+  const dec=tab==='stretch'?3:1;
+  const csv=cols.join('\t')+'\n'+r.map((x,i)=>get(x,i).map((v,k)=>k?v.toFixed(dec):v.toFixed(1)).join('\t')).join('\n');
+  dlg(`Chart Data — ${ {tension:'Tension',chead:'Cable Head Tension',stretch:'Stretch',tractor:'Tractor Pull',well3d:'Tension'}[tab] }`, `<div class="tscroll" style="max-height:60vh"><table class="t"><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${r.map((x,i)=>`<tr>${get(x,i).map((v,k)=>`<td>${k?v.toFixed(dec):v.toFixed(1)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
+   `<div class="left mini">${r.length} rows</div><button class="b" id="d_copy">Copy (TSV)</button><button class="b" id="d_dl">Export .txt</button><button class="b p" id="dOk">Close</button>`);
+  $('d_copy').onclick=()=>copyText(csv); $('d_dl').onclick=()=>saveFile(`${S.well.loc}_${S.well.name}_${tab}.txt`, csv, 'text/plain');
+}
+
+/* ---- Special calc ---- */
+function dlgSpecial(){
+  if(!RES){calc(false);} const sp=RP.specialCalc(inputs(),RES); const w=currentWire();
+  dlg('Special Calculations', `<div class="grid2">
+   <fieldset><legend>Optimal weak point</legend>
+     <div class="f"><label>Minimum (1.25 × max expected cable‑head POOH ${fmt(RES.maxPoohHead,0)} kg)</label><input readonly value="${fmt(sp.wpMin,0)} kg"></div>
+     <div class="f" style="margin-top:6px"><label>Maximum (wire max tension ${w.maxTension} kg − cable above tool at TD)</label><input readonly value="${fmt(sp.wpMax,0)} kg"></div>
+     <div class="f" style="margin-top:6px"><label>Recommended</label><input readonly style="font-weight:700;color:${sp.wpOk?'var(--ok)':'var(--bad)'}" value="${sp.wpOk? fmt((sp.wpMin+sp.wpMax)/2,0)+' kg  (window '+fmt(sp.wpMin,0)+' – '+fmt(sp.wpMax,0)+')':'No valid window — reduce depth, tool weight or friction, or use a stronger wire'}"></div>
+     <button class="b" id="sp_apply" style="margin-top:8px" ${sp.wpOk?'':'disabled'}>Apply to operation inputs</button></fieldset>
+   <fieldset><legend>Minimal tool weight</legend>
+     <div class="f"><label>Current string weight (air)</label><input readonly value="${fmt(sp.W0,1)} kg"></div>
+     <div class="f" style="margin-top:6px"><label>Minimum keeping RIH cable‑head tension ≥ ${sp.margin} kg everywhere and wire in tension at surface</label><input readonly style="font-weight:700" value="${sp.minToolWeight==null?'not achievable (<10× current)':fmt(sp.minToolWeight,1)+' kg'}"></div>
+     <p class="hint">Same string geometry, weight scaled. Change the margin in Operation Inputs.</p></fieldset></div>`,
+   `<button class="b p" id="dOk">Close</button>`);
+  $('sp_apply').onclick=()=>{S.op.wpLow=Math.round(sp.wpMin);S.op.wpHigh=Math.round(sp.wpMax);S.op.useWp=true;closeDlg();draw();toast('Weak point window applied');};
+}
+
+/* ---- Report ---- */
+function dlgReport(){
+  if(!RES){calc(false);}
+  const items=[['tc','Tension Chart',1],['td','Tension Data',0],['sc','Stretch Chart',1],['sd','Stretch Data',0],['cc','Cable Head Tension Chart',1],['cd','Cable Head Tension Data',0],['wi','Well Path Image',1],['wd','Well Data',1],['ti','ToolString Image',1],['tsd','ToolString Data',1],['wt','Wire Type',1],['oi','Operation Inputs',1],['fc','Friction Coefficients',1],['ss','Static Sections Data',1],['ds','Dynamic Sections Data',1]];
+  dlg('Build Report', `<div class="split" style="grid-template-columns:260px 1fr"><div><label class="mini">Print items</label>${items.map(i=>`<label style="display:block;margin:4px 0"><input type="checkbox" data-ri="${i[0]}" ${i[2]?'checked':''}> ${i[1]}</label>`).join('')}<button class="b" id="rp_build" style="margin-top:8px">Preview</button></div><div id="rp_prev" class="tscroll" style="max-height:70vh;background:#eee;padding:10px"></div></div>`,
+   `<button class="b" id="rp_copy">Copy report HTML</button><button class="b" id="rp_dl">Export .html</button><button class="b p" id="dOk">Close</button>`);
+  const build=()=>{ const sel=new Set([...$('dBody').querySelectorAll('[data-ri]:checked')].map(c=>c.dataset.ri)); const html=reportHtml(sel); $('rp_prev').innerHTML=html; return html; };
+  $('rp_build').onclick=build; let html=build();
+  $('rp_copy').onclick=()=>copyText('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Run Predictor report</title></head><body>'+build()+'</body></html>');
+  $('rp_dl').onclick=()=>saveFile(`${S.well.loc}_${S.well.name}_RunPredictor.html`,'<!DOCTYPE html><html><head><meta charset="utf-8"><title>Run Predictor report</title><style>body{font:12px system-ui;padding:20px}table{border-collapse:collapse}td,th{border:1px solid #999;padding:3px 6px;text-align:right}th{background:#eee}</style></head><body>'+build()+'</body></html>','text/html');
+}
+function chartImg(t){ const old=tab; tab=t; draw(); const url=cv.toDataURL('image/png'); tab=old; draw(); return `<img src="${url}" style="width:100%;border:1px solid #ccc">`; }
+function reportHtml(sel){
+  const w=currentWire(), ts=currentTools(), o=S.op, r=RES.rows, sv=RES.sv; const d=new Date().toLocaleString();
+  const hdr=`<div class="hdr"><span><b>NESR – Slickline / Wireline Operations</b> · Run Predictor</span><span>${d}</span></div>`;
+  const tbl=(h,rows)=>`<table class="t"><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(rw=>`<tr>${rw.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  let out=`<div class="rep">${hdr}<h2>Summary</h2><table class="t"><tbody>
+  <tr><td style="text-align:left">Operation Inputs</td><td>${esc(o.id)}</td></tr><tr><td style="text-align:left">Location / Well</td><td>${esc(S.well.loc)} / ${esc(S.well.name)}</td></tr><tr><td style="text-align:left">Wire type</td><td>${esc(w.name)}</td></tr><tr><td style="text-align:left">Tool string</td><td>${esc(S.tsName)} (${ts.length} tools, ${fmt(ts.reduce((s,t)=>s+t.len,0),2)} m, ${fmt(ts.reduce((s,t)=>s+t.wt,0),1)} kg)</td></tr>
+  <tr><td style="text-align:left">Simulation depth</td><td>${fmt(RES.maxD,2)} m</td></tr><tr><td style="text-align:left">Compression at</td><td>${RES.compression==null?'—':fmt(RES.compression,2)+' m'}</td></tr><tr><td style="text-align:left">Max POOH at surface</td><td>${fmt(RES.maxPooh,0)} kg (${fmt(RES.maxPooh/w.maxTension*100,0)} % of max tension ${w.maxTension} kg)</td></tr><tr><td style="text-align:left">OverPull</td><td>${$('ckOver').checked?'Yes':'No'}</td></tr></tbody></table>`;
+  if(sel.has('tc')) out+=`<div class="pg"><h2>Tension chart</h2>${chartImg('tension')}</div>`;
+  if(sel.has('td')) out+=`<div class="pg"><h2>Tension data</h2>${tbl(['Depth (m)','RIH (kg)','POOH (kg)'],r.map(x=>[fmt(x.D,1),fmt(x.rih,1),fmt(x.pooh,1)]))}</div>`;
+  if(sel.has('sc')) out+=`<div class="pg"><h2>Stretch chart</h2>${chartImg('stretch')}</div>`;
+  if(sel.has('sd')) out+=`<div class="pg"><h2>Stretch data</h2>${tbl(['Depth (m)','RIH (m)','POOH (m)'],r.map(x=>[fmt(x.D,1),fmt(x.stRih,3),fmt(x.stPooh,3)]))}</div>`;
+  if(sel.has('cc')) out+=`<div class="pg"><h2>Cable head tension chart</h2>${chartImg('chead')}</div>`;
+  if(sel.has('cd')) out+=`<div class="pg"><h2>Cable head tension data</h2>${tbl(['Depth (m)','RIH (kg)','POOH (kg)'],r.map(x=>[fmt(x.D,1),fmt(x.rihHead,1),fmt(x.poohHead,1)]))}</div>`;
+  if(sel.has('wi')) out+=`<div class="pg"><h2>Well path</h2>${chartImg('well3d')}</div>`;
+  if(sel.has('wd')) out+=`<div class="pg"><h2>Well data</h2>${tbl(['#','Depth (m)','Inc (deg)','Azi (deg)','TVD (m)','DLS (deg/30m)'],S.well.survey.map((s,i)=>[i+1,fmt(s.md,2),fmt(s.inc,2),fmt(s.azi,2),fmt(sv.tvd[i],2),fmt(sv.dls[i],2)]))}</div>`;
+  if(sel.has('ti')) { out+=`<div class="pg"><h2>Tool string</h2><div id="rp_ts"></div></div>`; }
+  if(sel.has('tsd')) out+=`<div class="pg"><h2>Tool string data</h2>${tbl(['#','Tool','Length (m)','OD (in)','ID (in)','Weight (kg)','Rollers'],ts.map((t,i)=>[i+1,`<span style="float:left">${esc(t.name)}</span>`,fmt(t.len,2),fmt(t.od,2),fmt(t.idd,2),fmt(t.wt,2),t.rollers?t.rollersPct+'%':'—']))}</div>`;
+  if(sel.has('wt')) out+=`<div class="pg"><h2>Wire type — ${esc(w.name)}</h2>${tbl(['Parameter','Value'],[['Supplier',esc(w.supplier||'')],['Diameter',w.dia+' inch'],['Breaking load',w.breaking+' kg'],['Maximum tension',w.maxTension+' kg'],['Weight air',w.wAir+' kg/1000m'],['Weight H₂O',w.wH2O+' kg/1000m'],['Stretch',w.stretch+' m/1000m/5000N']])}</div>`;
+  if(sel.has('oi')) out+=`<div class="pg"><h2>Operation inputs</h2>${tbl(['Parameter','RIH','POOH'],[['Fluid flow rate (m³/h)',o.fluidRih,o.fluidPooh],['Gas flow rate (m³/h)',o.gasRih,o.gasPooh],['Tool/cable speed (m/min)',o.speedRih,o.speedPooh],['Well head pressure force (kg)',o.whpRih,o.whpPooh],['Stuffing box friction (kg)',o.sbfRih,o.sbfPooh],['Weak point low/high (kg)',o.wpLow,o.wpHigh],['Max simulation depth (m)',o.maxDepth,''],['User',esc(o.user),''],['Comments',esc(o.comments),'']])}</div>`;
+  if(sel.has('fc')) out+=`<div class="pg"><h2>Friction coefficients</h2>${tbl(['Item','μ'],[[esc(w.name),(S.friction.wire??S.friction.def).toFixed(2)],...[...new Set(ts.map(t=>t.name))].map(n=>[esc(n),(S.friction.tool[n]??S.friction.def).toFixed(2)]),['Overwrite factor',(S.friction.factor||1).toFixed(2)]])}</div>`;
+  if(sel.has('ss')) out+=`<div class="pg"><h2>Static sections</h2>${tbl(['Top (m)','Description','Type','Length (m)','ID (in)'],S.well.geometry.map(g=>[fmt(g.top,2),esc(g.desc),g.kind,fmt(g.len,2),fmt(g.id,3)]))}</div>`;
+  if(sel.has('ds')) out+=`<div class="pg"><h2>Dynamic sections</h2>${tbl(['Section','Top (m)','Bottom (m)','Type','Density (kg/m³)','Flow RIH','Flow POOH'],S.well.sections.map(s=>[esc(s.name),fmt(s.top,2),fmt(s.bottom,2),s.type,s.rho,s.flowRih,s.flowPooh]))}</div>`;
+  out+=`<p class="mini" style="margin-top:14px">Engine: soft‑string tension model (N = |w·sinθ·Δs ± T·DLS|), minimum‑curvature survey, 1 m integration. Prototype — verify against SmartOffice before operational use.</p></div>`;
+  return out;
+}
+
+/* ---- Files ---- */
+let downloadsCap=undefined;
+async function getDownloads(){ if(downloadsCap!==undefined) return downloadsCap; try{ downloadsCap = window.claude? await window.claude.use('downloads') : null; }catch(e){downloadsCap=null;} return downloadsCap; }
+async function saveFile(name,data,mime){
+  const blob = data instanceof Blob? data : new Blob([data],{type:mime||'application/octet-stream'});
+  const d=await getDownloads();
+  if(d){ try{ await d.save({filename:name,data:blob}); toast('Saved '+name); return; }catch(e){ console.warn(e); } }
+  try{ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); a.remove(); toast('Download started: '+name); return; }catch(e){}
+  if(typeof data==='string') { copyText(data); toast('Download not available here — copied to clipboard instead'); } else toast('Download not available in this viewer');
+}
+function copyText(t){ navigator.clipboard?.writeText(t).then(()=>toast('Copied to clipboard'),()=>toast('Clipboard blocked')); }
+function createRpr(){ if(!RES){toast('Calculate first');return;} const buf=RP.writeRpr(RES);
+  const b64=btoa(String.fromCharCode(...new Uint8Array(buf)));
+  dlg('Create RPR', `<p class="mini">Run Predictor report file for SmartMonitor/WinchMonitor overlay (predicted vs. actual tension). ${RES.rows.length} records${RES.limits?' incl. tension limits':' (run <b>Limits</b> first to include low/high bands)'}. ${buf.byteLength} bytes.</p>
+   <p class="mini">Format (reverse‑engineered from SmartOffice output): 128‑byte header <code>'rpr'</code>, int32 unix time @8, 100 @12, record size 28 @20, record count @24; then per record int32 depth [mm], RIH, POOH, RIH low, RIH high, POOH low, POOH high [g].</p>
+   <div class="f"><label>Base64 (if download is blocked, paste into a file via <code>certutil -decode</code> or any base64 tool)</label><textarea rows="5" readonly style="font-family:monospace;font-size:10px">${b64}</textarea></div>`,
+   `<button class="b" id="r_copy">Copy base64</button><button class="b p" id="r_dl">Save ${esc(S.well.loc)}_${esc(S.well.name)}.rpr</button><button class="b" id="dOk">Close</button>`);
+  $('r_copy').onclick=()=>copyText(b64); $('r_dl').onclick=()=>saveFile(`${S.well.loc}_${S.well.name}.rpr`, new Blob([buf],{type:'application/octet-stream'}));
+}
+function saveProject(){ saveFile(`${S.well.loc}_${S.well.name}.rpjson`, JSON.stringify({format:'nesr-runpredictor',version:1,saved:new Date().toISOString(),state:S},null,1),'application/json'); }
+$('fProj').onchange=()=>{const f=$('fProj').files[0]; if(!f)return; f.text().then(t=>{try{const j=JSON.parse(t); S=j.state||j; RES=null; refreshSide(); draw(); toast('Project loaded');}catch(e){toast('Not a valid project file');}});};
+$('fRpr').onchange=()=>{const f=$('fRpr').files[0]; if(!f)return; f.arrayBuffer().then(b=>{try{const r=RP.readRpr(b); refRows=r.rows; refLabel=f.name; $('ckRef').checked=true; toast(`Loaded ${r.rows.length} records (${r.time.toLocaleDateString()})`); draw();}catch(e){toast('Could not parse .rpr');}});};
+
+/* ===================== Wiring ===================== */
+$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{ $('tabs').querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); tab=b.dataset.t; draw(); });
+document.querySelectorAll('.dots').forEach(b=>b.onclick=()=>({op:dlgOp,well:dlgWell,wire:dlgWire,ts:dlgTs,fr:dlgFr}[b.dataset.d])());
+$('bCalc').onclick=()=>calc(false); $('bLimits').onclick=()=>calc(true); $('bSpecial').onclick=dlgSpecial; $('bData').onclick=dlgData; $('bRpr').onclick=createRpr; $('bReport').onclick=dlgReport;
+$('ckOver').onchange=draw; $('ckRef').onchange=draw; $('bRefLoad').onclick=()=>$('fRpr').click();
+$('bNew').onclick=()=>{ S.op=clone(SEED.op); S.well={loc:'LOC',name:'WELL',depthRef:'bottom',survey:[{md:0,inc:0,azi:0},{md:1000,inc:0,azi:0}],geometry:[{top:0,desc:'7"-29-L80',kind:'Casing',len:1000,id:6.184}],sections:[{name:'Section1',top:0,bottom:1000,type:'water',rho:1000,flowRih:0,flowPooh:0}]}; RES=null; refreshSide(); draw(); toast('New project'); };
+$('bOpen').onclick=()=>$('fProj').click(); $('bSave').onclick=saveProject;
+$('units').onchange=e=>{unit=e.target.value; refreshSide(); if(RES)calc(!!RES.limits); else draw();};
+$('ov').onclick=e=>{if(e.target===$('ov'))closeDlg();};
+refreshSide(); draw();
+</script>
+</body>
+</html>
