@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, createContext, useContext } from "react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, PieChart, Pie, Cell, AreaChart, Area, Legend, LabelList } from "recharts";
 import { XLSX } from "./sheet";
-import { CDP_TRACKS, CDP_RATINGS, CDP_REVIEW_TYPES, CDP_NEW_SERVICE_UNIT, cdpTrackOf, cdpTrackLabel, cdpStepNum, cdpFindStep as cdpFindBookletStep, cdpSeedSteps, cdpStatus, cdpVerdict } from "../../shared/cdpBooklet";
+import { CDP_TRACKS, CDP_RATINGS, CDP_REVIEW_TYPES, CDP_NEW_SERVICE_UNIT, cdpTargetLabel, cdpStepValueKey, cdpTrackOf, cdpTrackLabel, cdpStepNum, cdpFindStep as cdpFindBookletStep, cdpSeedSteps, cdpStatus, cdpVerdict } from "../../shared/cdpBooklet";
 
 /* ---------------- roles & permissions (data-driven — editable in Administration → Users & Roles) ---------------- */
 /* ---------------- NESR corporate marks (embedded, transparent PNG) ----------------
@@ -400,8 +400,6 @@ const normalizeReq = s => {
         exclusive: typeof g.exclusive === "boolean" ? g.exclusive
           : ["Core Services","Advance Services","Special Services"].includes(g.name) }))
     : DEFAULT_PROGRESSION_GROUPS.map(g => ({ ...g }));
-  const cdpProgress = s.cdpProgress || [];
-  const cdpReviews = s.cdpReviews || [];
   /* roleDefs migration: CDP moved from a Tools sub-tab to its own top-level
      tab. roleDefs is deep-cloned from DEFAULT_ROLE_DEFS once at first save
      and persisted from then on — an existing, already-used dataset's saved
@@ -435,7 +433,7 @@ const normalizeReq = s => {
   // Certification templates dropped OJT and Self Train — fold older 11-column rows down to 9.
   const certCatalog = (s.certCatalog || []).map(c => ({ ...c, req: migrateCertReq(c.req), elements: c.elements || [], roles: (c.roles && c.roles.length) ? c.roles : ["Operator"] }));
   const certGenericTemplate = migrateCertReq(s.certGenericTemplate || CERT_REQ_DEFAULT);
-  const out = { ...s, reqMaster, reqByElement, certCatalog, certGenericTemplate, progressionGroups, catalog, countries, locations, cdpProgress, cdpReviews, roleDefs };
+  const out = { ...s, reqMaster, reqByElement, certCatalog, certGenericTemplate, progressionGroups, catalog, countries, locations, roleDefs };
   /* 6z.76: the slickline booklets replace the wireline-based steps once; the old steps are kept aside, unused. */
   if (s.cdpBookletVersion === CDP_BOOKLET_VERSION && Array.isArray(s.cdpSteps) && s.cdpSteps.length) return out;
   return { ...out, ...cdpSeedInto(out), cdpBookletVersion: CDP_BOOKLET_VERSION, ...(s.cdpSteps && s.cdpSteps.length && !s.cdpStepsWireline ? { cdpStepsWireline: s.cdpSteps } : {}) };
@@ -511,12 +509,14 @@ const withGroupAdded = (s, current, name) => {
    The two NESR slickline booklets (Operator, Field Specialist, Rev 2.0 June 2021) and the progress rules live in
    src/shared/cdpBooklet.ts. state.cdpSteps is the admin's copy of the eight steps: Catalog › CDP Steps links each
    booklet item to its certification, element or training course, and can add or remove items. It is seeded once from
-   the booklets (cdpBookletVersion 2, which replaced the wireline-based plan of 6z.34); booklet items with no catalog
+   the booklets (cdpBookletVersion, which replaced the wireline-based plan of 6z.34); booklet items with no catalog
    entry are added to the catalog under the booklet's own name (the owner's choice).
    Per person: the grade sets the step number (Users & Roles), the CDP track picks the booklet, and
-   state.cdpProgress / state.cdpReviews hold what is typed in: promotion values, modules marked done by hand,
-   optional items made targets, service exemptions, and the quarterly reviews and year-end appraisals. */
-const CDP_BOOKLET_VERSION = 2;
+   What is typed in (promotion values, modules marked done by hand, targets, exemptions, reviews) is not in this shared
+   dataset: it holds appraisals, so it comes from the server per person (6z.77, src/worker/cdp.ts) through CdpCtx. */
+const CDP_BOOKLET_VERSION = 3;
+/* { approve, ownId, progress, reviews, patch(empId, change), addReview(review), delReview(id) } from SLK Ops. */
+const CdpCtx = createContext({ approve:false, ownId:"", progress:[], reviews:[], patch:async () => {}, addReview:async () => {}, delReview:async () => {} });
 const CDP_ADDED_NOTE = "Added from the NESR Slickline CDP booklet";
 /* A certification with no role counts as required for Operators, and a missing required certification locks people out
    of the qualified crew list. So one added for the CDP carries this role, which nobody holds: it is in force for the
@@ -565,11 +565,12 @@ function cdpRemoveRequirement(set, stepKey, category, idx) {
 }
 
 /* A person's track, step and full status. */
+const cdpSameId = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
 const cdpTrackForEmp = e => cdpTrackOf(e?.track, e?.position);
 const cdpStepForEmp = (state, e) => cdpFindBookletStep(state.cdpSteps || [], cdpTrackForEmp(e), cdpStepNum(e?.step));
 const cdpISO = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 const cdpDate = iso => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? fmtD(iso.slice(0, 10)) : iso || "—");
-function cdpPersonStatus(state, d, emp) {
+function cdpPersonStatus(state, d, emp, cdp) {
   const step = cdpStepForEmp(state, emp);
   if (!step) return null;
   const empId = emp.id;
@@ -585,7 +586,7 @@ function cdpPersonStatus(state, d, emp) {
   });
   return cdpStatus({
     step, stepStart: emp.stepStart || null, today: cdpISO(today()),
-    progress: (state.cdpProgress || []).find(r => r.empId === empId) || null,
+    progress: cdp.progress.find(r => cdpSameId(r.empId, empId)) || null,
     cert: name => {
       const c = cdpFindCert(state, name);
       if (!c) return null;
@@ -605,29 +606,20 @@ function cdpPersonStatus(state, d, emp) {
     },
     jobs,
     assessments: (state.assessments || []).filter(a => a.empId === empId),
-    reviews: (state.cdpReviews || []).filter(r => r.empId === empId),
+    reviews: cdp.reviews.filter(r => cdpSameId(r.empId, empId)),
   });
 }
-/* Everyone on a CDP step (Steps 1 to 4) with their status. Inside SLK Ops, only people with a SLK Ops user; a role that
-   cannot approve sees only its own file there, since the files hold appraisals (everyone: for a count only). */
-function useCdpPeople(state, d, everyone) {
-  const { hostManaged, linkedIds, can, ownId } = usePerm();
-  const ownOnly = hostManaged && !can.approve && !everyone;
+/* Everyone on a CDP step (Steps 1 to 4) with their status. Inside SLK Ops, only people with a SLK Ops user; without
+   the approve right the server sends only the person's own file, so only they are listed. */
+function useCdpPeople(state, d) {
+  const { hostManaged, linkedIds } = usePerm();
+  const cdp = useContext(CdpCtx);
+  const ownOnly = !cdp.approve;
   return useMemo(() => (state.employees || [])
-    .filter(e => e.id && e.status === "Active" && cdpStepNum(e.step) && (!ownOnly || String(e.id).toLowerCase() === ownId) && (!hostManaged || !linkedIds || linkedIds.has(String(e.id).toLowerCase())))
-    .map(e => ({ emp: e, status: cdpPersonStatus(state, d, e) }))
+    .filter(e => e.id && e.status === "Active" && cdpStepNum(e.step) && (!ownOnly || cdpSameId(e.id, cdp.ownId)) && (!hostManaged || !linkedIds || linkedIds.has(String(e.id).toLowerCase())))
+    .map(e => ({ emp: e, status: cdpPersonStatus(state, d, e, cdp) }))
     .filter(x => x.status)
-    .sort((a, b) => (a.emp.name || a.emp.id).localeCompare(b.emp.name || b.emp.id)), [state, d, hostManaged, linkedIds, ownOnly, ownId]);
-}
-/* Change one person's CDP record, creating it on the first change. */
-function cdpPatchProgress(set, empId, fn) {
-  set(s => {
-    const arr = [...(s.cdpProgress || [])];
-    let j = arr.findIndex(r => r.empId === empId);
-    if (j < 0) { arr.push({ empId, values: {}, inHouseDone: {}, targets: {}, exemptions: {} }); j = arr.length - 1; }
-    arr[j] = fn(arr[j]);
-    return { ...s, cdpProgress: arr };
-  });
+    .sort((a, b) => (a.emp.name || a.emp.id).localeCompare(b.emp.name || b.emp.id)), [state, d, hostManaged, linkedIds, ownOnly, cdp]);
 }
 const CDP_VERDICT_TONE = { "Ready for promotion": C.s3, "Requirements met": C.sBlue, "Time served": C.amber, "In progress": C.dim };
 
@@ -906,7 +898,6 @@ const AUDIT_CAP = 4000;                            // rolled at this size; expor
 const AUDIT_SPECS = [
   { coll:"employees",         label:"Employee",           key:r => r.id,
     fields:["name","email","country","location","position","grade","segment","status","role","step","track","stepStart","mentor"] },
-  { coll:"cdpReviews",        label:"CDP review",         key:r => r.id, fields:["empId","date","type","reviewer","rating","gaps","actions"] },
   { coll:"assessments",       label:"Assessment",         key:r => [r.empId, r.element, r.level, r.date].join(" / "),
     fields:["result","assessor","level","date","notes"] },
   { coll:"experience",        label:"Job exposure",       key:r => [r.empId, r.element, r.job || "-", r.date].join(" / "),
@@ -1315,7 +1306,8 @@ function ChartCard({ title, sub, children, grow }) {
 function Dashboard({ state: rawState, d: rawD }) {
   const { user } = usePerm();
   const t0 = today();
-  const cdpReady = useCdpPeople(rawState, rawD, true).filter(x => x.status.ready).length;
+  const cdpAll = useContext(CdpCtx).approve;
+  const cdpReady = useCdpPeople(rawState, rawD).filter(x => x.status.ready).length;
   /* Country / location scope. Filtering happens once, here: every employee-linked
      collection (training, experience, assessments, certs, exam results) is narrowed to
      the matching people, and `state`/`d` are then used by every metric and chart below
@@ -1631,7 +1623,7 @@ function Dashboard({ state: rawState, d: rawD }) {
       <Grp label="Workforce & readiness" />
       <KPI label="Active employees" value={active} />
       <KPI label="Team competency index" value={competencyIndex === null ? "—" : competencyIndex + "%"} tone={competencyIndex >= 70 ? C.s3 : competencyIndex >= 40 ? C.s2 : C.s1} />
-      <KPI label="Ready for promotion (CDP)" value={cdpReady} tone={C.s3} />
+      {cdpAll && <KPI label="Ready for promotion (CDP)" value={cdpReady} tone={C.s3} />}
       <KPI label="No proficiency yet" value={untracked} tone={untracked ? C.s2 : C.s3} />
       <KPI label="Fully certified" value={activeEmps.length ? `${peopleFullyCertified} / ${activeEmps.length}` : "—"} tone={peopleFullyCertified === activeEmps.length && activeEmps.length ? C.s3 : C.s2} />
       <KPI label="Proficiency at risk" value={d.atRisk} tone={d.atRisk ? C.s1 : C.s3} />
@@ -2436,7 +2428,7 @@ function Catalog({ state, set }) {
             {step.promotion.map(p => <tr key={p.key}>
               <td style={ui.td}>{p.label}</td>
               <td style={{ ...ui.td, fontFamily:"'IBM Plex Mono', monospace", fontWeight:600, whiteSpace:"nowrap" }}>
-                {p.unit === "%" ? `${p.target}%` : p.unit === "rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target}
+                {cdpTargetLabel(p)}
               </td>
             </tr>)}
           </T></Scroll>
@@ -3698,6 +3690,14 @@ function CdpPills({ value, onChange, opts }) {
       fontFamily:"'Barlow Condensed', sans-serif", fontWeight:600, letterSpacing:"0.05em", textTransform:"uppercase", fontSize:12, padding:"6px 12px" }}>{label}</button>)}
   </div>;
 }
+/* A number saved when the field is left or Enter is pressed, not on every key. */
+function CdpNumber({ value, onSave, label }) {
+  const { can } = usePerm();
+  const [v, setV] = useState(value ?? "");
+  const save = () => { if (String(v) !== String(value ?? "")) onSave(v === "" ? "" : Number(v)); };
+  return <input type="number" min={0} aria-label={label} disabled={!can.approve} value={v} onChange={e => setV(e.target.value)} onBlur={save}
+    onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} style={{ ...selBox(76, can.approve), ...cdpMono }} />;
+}
 function CdpCheck({ checked, onChange, label, need = "approve" }) {
   const { can } = usePerm(); const ok = can[need];
   return <label style={{ display:"inline-flex", alignItems:"center", gap:5, fontSize:12, color:C.dim, cursor: ok ? "pointer" : "not-allowed", whiteSpace:"nowrap" }}>
@@ -3705,7 +3705,7 @@ function CdpCheck({ checked, onChange, label, need = "approve" }) {
   </label>;
 }
 
-function CdpProgressSection({ state, set, d }) {
+function CdpProgressSection({ state, d }) {
   const people = useCdpPeople(state, d);
   const [track, setTrack] = useState("");
   const [stepNum, setStepNum] = useState("");
@@ -3721,7 +3721,7 @@ function CdpProgressSection({ state, set, d }) {
   const notLinked = (state.cdpSteps || []).reduce((n, st) => { const r = cdpReconcileStep(state, st); return n + (r.certsTotal - r.certsFound) + (r.elementsTotal - r.elementsFound) + (r.trainingTotal - r.trainingFound); }, 0);
   const count = v => people.filter(x => verdictOf(x) === v).length;
   return <>
-    <Section title="CDP progress" sub="Everyone on CDP Steps 1 to 4. The grade sets the step and the CDP track picks the booklet (both in SLK Ops › Users & Roles). Training, certifications, service levels, jobs, technical controls and break-outs are read from the Competency records; the other promotion lines are entered in each person's CDP file. Ready for promotion means every requirement is met and the time in step is served.">
+    <Section title="CDP progress" sub="Everyone on CDP Steps 1 to 4. The grade sets the step and the CDP track picks the booklet (both in SLK Ops › Users & Roles). Training, certifications, service levels, technical controls and break-outs are read from the Competency records (jobs too, for information); the other promotion lines are entered in each person's CDP file. Ready for promotion means every requirement is met and the time in step is served.">
       <div style={{ display:"flex", gap:10, flexWrap:"wrap", marginBottom:12 }}>
         <KPI label="On a CDP step" value={people.length} />
         <KPI label="Ready for promotion" value={count("Ready for promotion")} tone={C.s3} />
@@ -3757,22 +3757,24 @@ function CdpProgressSection({ state, set, d }) {
           {shown.length === 0 && <tr><td colSpan={8} style={{ ...ui.td, color:C.dim }}>Nobody matches.</td></tr>}
         </T></Scroll>}
     </Section>
-    {open && <CdpPersonFile key={open.emp.id} state={state} set={set} emp={open.emp} status={open.status} onClose={() => setOpenId(null)} />}
+    {open && <CdpPersonFile key={open.emp.id} state={state} emp={open.emp} status={open.status} onClose={() => setOpenId(null)} />}
   </>;
 }
 
-function CdpPersonFile({ state, set, emp, status, onClose }) {
-  const { can, user } = usePerm();
+function CdpPersonFile({ state, emp, status, onClose }) {
+  const { can } = usePerm();
+  const cdp = useContext(CdpCtx);
   const [tab, setTab] = useState("gaps");
   const [exempting, setExempting] = useState(null);
   const [ex, setEx] = useState({ by:"", date: cdpISO(today()), reason:"" });
   const step = status.step;
-  const progress = (state.cdpProgress || []).find(r => r.empId === emp.id) || {};
-  const patch = fn => cdpPatchProgress(set, emp.id, fn);
-  const setTarget = (key, on) => patch(r => ({ ...r, targets: { ...(r.targets || {}), [key]: on || undefined } }));
-  const setValue = (key, v) => patch(r => ({ ...r, values: { ...(r.values || {}), [key]: v } }));
-  const setDone = (name, on) => patch(r => ({ ...r, inHouseDone: { ...(r.inHouseDone || {}), [name]: on || undefined } }));
-  const reviews = (state.cdpReviews || []).filter(r => r.empId === emp.id).sort((a, b) => b.date.localeCompare(a.date));
+  const progress = cdp.progress.find(r => cdpSameId(r.empId, emp.id)) || {};
+  const vk = k => cdpStepValueKey(step.key, k);
+  const patch = change => cdp.patch(emp.id, change);
+  const setTarget = (key, on) => patch({ targets: { [vk(key)]: on || null } });
+  const setValue = (key, v) => patch({ values: { [vk(key)]: v === "" ? null : v } });
+  const setDone = (name, on) => patch({ inHouseDone: { [name]: on || null } });
+  const reviews = cdp.reviews.filter(r => cdpSameId(r.empId, emp.id)).sort((a, b) => b.date.localeCompare(a.date));
   const verdict = cdpVerdict(status);
   const reqLabel = (item, optional) => optional && !item.target ? "Optional" : item.target ? "Target" : "Required";
   const tabs = [["gaps", `To do (${status.gaps.length})`], ["train", "Training"], ["certs", "Certifications"], ["svc", "Competency"], ["promo", "Jobs & promotion"], ["reviews", `Reviews (${reviews.length})`]];
@@ -3790,6 +3792,9 @@ function CdpPersonFile({ state, set, emp, status, onClose }) {
       <div style={{ minWidth:130 }}><div style={{ fontSize:10.5, letterSpacing:"0.06em", textTransform:"uppercase", color:C.dim, marginBottom:2 }}>Requirements</div><CdpBar done={status.done} total={status.total} /></div>
     </div>
     <CdpPills value={tab} onChange={setTab} opts={tabs} />
+    {step.key === "OP4" && status.ready && <div style={{ background:C.infoBg, border:`1px solid ${C.sBlue}`, borderRadius:6, padding:"8px 12px", marginBottom:12, fontSize:12.5 }}>
+      Operator Level IV is Field Specialist Level I. Once promoted, an admin sets the CDP track to Field Specialist, the grade to G7 and the new step start in SLK Ops › Users &amp; Roles, and they carry on at Field Specialist Step 2.
+    </div>}
 
     {tab === "gaps" && (status.gaps.length === 0
       ? <p style={{ fontSize:13 }}>Every requirement of {step.stepLabel} is met. {status.timeServed ? "The time in step is served: ready to put forward for promotion." : `The time in step is served on ${status.dueDate ? fmtD(status.dueDate) : "a date not known yet (set the step start)"}.`}</p>
@@ -3833,7 +3838,7 @@ function CdpPersonFile({ state, set, emp, status, onClose }) {
             <td style={{ ...ui.td, ...cdpMono, textAlign:"center" }}>{s.jobs.unsupervised}</td>
             <td style={ui.td}><CdpState item={s} /></td>
             <td style={{ ...ui.td, fontSize:12 }}>{s.exempt
-              ? <span>{s.exempt.by}, {fmtD(s.exempt.date)}<div style={{ color:C.dim }}>{s.exempt.reason}</div>{can.approve && <button onClick={() => patch(r => { const e2 = { ...(r.exemptions || {}) }; delete e2[`svc:${s.name}`]; return { ...r, exemptions: e2 }; })} style={{ border:"none", background:"none", color:C.s1, cursor:"pointer", padding:0, fontSize:12 }}>Remove</button>}</span>
+              ? <span>{s.exempt.by}, {fmtD(s.exempt.date)}<div style={{ color:C.dim }}>{s.exempt.reason}</div>{can.approve && <button onClick={() => patch({ exemptions: { [vk(`svc:${s.name}`)]: null } })} style={{ border:"none", background:"none", color:C.s1, cursor:"pointer", padding:0, fontSize:12 }}>Remove</button>}</span>
               : <Btn small tone="ghost" need="approve" onClick={() => { setExempting(s.name); setEx({ by:"", date: cdpISO(today()), reason:"" }); }}>Exempt</Btn>}</td>
           </tr>; })}
       </T></Scroll>
@@ -3843,7 +3848,7 @@ function CdpPersonFile({ state, set, emp, status, onClose }) {
           <label style={{ fontSize:11.5, color:C.dim }}>Approved by (Operations Manager)<br /><Inp need="approve" value={ex.by} onChange={v => setEx({ ...ex, by: v })} w={200} /></label>
           <label style={{ fontSize:11.5, color:C.dim }}>Date<br /><Inp need="approve" type="date" value={ex.date} onChange={v => setEx({ ...ex, date: v })} w={150} /></label>
           <label style={{ fontSize:11.5, color:C.dim, flex:"1 1 200px" }}>Reason<br /><Inp need="approve" value={ex.reason} onChange={v => setEx({ ...ex, reason: v })} placeholder="e.g. service not run in this location" /></label>
-          <Btn small need="approve" onClick={() => { if (!ex.by.trim() || !ex.reason.trim()) return; patch(r => ({ ...r, exemptions: { ...(r.exemptions || {}), [`svc:${exempting}`]: { by: ex.by.trim(), date: ex.date, reason: ex.reason.trim(), enteredBy: user || "" } } })); setExempting(null); }}>Save exemption</Btn>
+          <Btn small need="approve" onClick={() => { if (!ex.by.trim() || !ex.reason.trim()) return; patch({ exemptions: { [vk(`svc:${exempting}`)]: { by: ex.by.trim(), date: ex.date, reason: ex.reason.trim() } } }); setExempting(null); }}>Save exemption</Btn>
           <Btn small tone="ghost" need="free" onClick={() => setExempting(null)}>Cancel</Btn>
         </div>
         {(!ex.by.trim() || !ex.reason.trim()) && <div style={{ fontSize:12, color:C.dim, marginTop:6 }}>Fill in who approved it and why.</div>}
@@ -3852,22 +3857,23 @@ function CdpPersonFile({ state, set, emp, status, onClose }) {
 
     {tab === "promo" && <>
       {status.jobs.length > 0 && <>
-        <div style={{ ...cdpCap, marginBottom:6 }}>Jobs</div>
+        <div style={{ ...cdpCap, marginBottom:6 }}>Jobs, for information</div>
+        <p style={{ fontSize:12.5, color:C.dim, margin:"0 0 8px" }}>The booklet's job counts (Table 2). They do not hold up a promotion, which follows Table 6.</p>
         <Scroll><T minW={560} heads={["Booklet requirement", "From job records", "Status"]}>
-          {status.jobs.map(g => <tr key={g.key}><td style={ui.td}>{g.label}</td><td style={{ ...ui.td, ...cdpMono }}>{g.detail}</td><td style={ui.td}><CdpState item={{ ...g, linked: true, detail: g.met ? "Met" : "Not yet" }} /></td></tr>)}
+          {status.jobs.map(g => <tr key={g.key}><td style={ui.td}>{g.label}</td><td style={{ ...ui.td, ...cdpMono }}>{g.detail}</td><td style={ui.td}><CdpState item={{ ...g, linked: true, required: false, detail: g.met ? "Reached" : "Not yet" }} /></td></tr>)}
         </T></Scroll>
         <div style={{ height:14 }} />
       </>}
       <div style={{ ...cdpCap, marginBottom:6 }}>Promotion requirements (Table 6)</div>
       <Scroll><T minW={700} heads={["Requirement", "Required", "Value", "Status"]}>
         {status.promotion.map(p => {
-          const target = p.unit === "%" ? `${p.target}%` : p.unit === "rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target;
-          const typed = progress.values?.[p.key];
+          const target = cdpTargetLabel(p);
+          const typed = progress.values?.[vk(p.key)];
           const input = p.unit === "table" || p.source === "appraisal" ? null
             : p.key === "managerLetter" ? <CdpCheck label="Received" checked={!!typed} onChange={on => setValue(p.key, on ? 1 : "")} />
-            : <input type="number" min={0} aria-label={p.label} disabled={!can.approve} value={typed ?? ""} onChange={e => setValue(p.key, e.target.value === "" ? "" : Number(e.target.value))} style={{ ...selBox(76, can.approve), ...cdpMono }} />;
+            : <CdpNumber key={`${vk(p.key)}:${typed ?? ""}`} label={p.label} value={typed} onSave={v => setValue(p.key, v)} />;
           return <tr key={p.key}>
-            <td style={ui.td}>{p.label}{p.source && p.source.startsWith("assessment:") && <div style={{ fontSize:11.5, color:C.dim }}>Counted from {p.source.slice(11)} assessments passed since the step started, or entered here</div>}{p.source === "appraisal" && <div style={{ fontSize:11.5, color:C.dim }}>From the latest year-end appraisal (Reviews)</div>}</td>
+            <td style={ui.td}>{p.label}{p.source && p.source.startsWith("assessment:") && <div style={{ fontSize:11.5, color:C.dim }}>Counted from {p.source.slice(11)} assessments passed since the step started{p.source.endsWith("Break Out") ? ", one per service" : ""}, or entered here</div>}{p.source === "appraisal" && <div style={{ fontSize:11.5, color:C.dim }}>From the latest year-end appraisal (Reviews)</div>}</td>
             <td style={{ ...ui.td, ...cdpMono, whiteSpace:"nowrap" }}>{target}</td>
             <td style={ui.td}>{input || <span style={{ ...cdpMono, fontSize:12.5 }}>{p.detail}</span>}</td>
             <td style={ui.td}><CdpState item={{ met: p.met, linked: true, detail: p.met ? (p.unit === "table" ? p.detail : "Met") : p.detail }} /></td>
@@ -3877,52 +3883,54 @@ function CdpPersonFile({ state, set, emp, status, onClose }) {
     </>}
 
     {tab === "reviews" && <>
-      <CdpReviewForm state={state} set={set} empId={emp.id} />
-      <CdpReviewList state={state} set={set} reviews={reviews} />
+      <CdpReviewForm state={state} empId={emp.id} />
+      <CdpReviewList state={state} reviews={reviews} />
     </>}
   </Section>;
 }
 
-function CdpReviewForm({ state, set, empId: fixedEmp, onSaved }) {
-  const { can, user } = usePerm();
-  const blank = { empId: fixedEmp || "", date: cdpISO(today()), type: "Quarterly review", reviewer: "", rating: "", strengths: "", gaps: "", actions: "" };
+function CdpReviewForm({ state, empId: fixedEmp }) {
+  const cdp = useContext(CdpCtx);
+  const self = !cdp.approve || cdpSameId(fixedEmp, cdp.ownId);   // your own file: a self-evaluation only
+  const types = self ? ["Self-evaluation"] : CDP_REVIEW_TYPES.filter(x => x !== "Self-evaluation");
+  const blank = { empId: fixedEmp || (self ? cdp.ownId : ""), date: cdpISO(today()), type: types[0], reviewer: "", rating: "", strengths: "", gaps: "", actions: "" };
   const [f, setF] = useState(blank);
   const [err, setErr] = useState("");
-  if (!can.approve) return <p style={{ fontSize:12.5, color:C.dim }}>Your Competency role reads reviews only. Managers and admins add them.</p>;
+  const [busy, setBusy] = useState(false);
   const field = (k, label, el, grow) => <label style={{ fontSize:11.5, color:C.dim, flex: grow ? "1 1 240px" : undefined }}>{label}<br />{el}</label>;
-  const save = () => {
+  const save = async () => {
     if (!f.empId) return setErr("Pick the employee.");
     if (!f.date) return setErr("Set the review date.");
     if (f.type === "Year-end appraisal" && !f.rating) return setErr("A year-end appraisal needs a rating.");
-    set(s => ({ ...s, cdpReviews: [...(s.cdpReviews || []), { ...f, id: `CDPR-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, by: user || "" }] }));
-    setF({ ...blank, empId: fixedEmp || "" }); setErr(""); onSaved?.();
+    setBusy(true); setErr("");
+    try { await cdp.addReview(f); setF(blank); } catch (e) { setErr(e.message || "The review was not saved."); } finally { setBusy(false); }
   };
-  const people = (state.employees || []).filter(e => e.id && cdpStepNum(e.step));
+  const people = (state.employees || []).filter(e => e.id && cdpStepNum(e.step) && !cdpSameId(e.id, cdp.ownId));
   return <div style={{ border:`1px solid ${C.line}`, borderRadius:6, padding:12, marginBottom:12, background:C.panel }}>
-    <div style={{ ...cdpCap, marginBottom:8 }}>Add a review</div>
+    <div style={{ ...cdpCap, marginBottom:8 }}>{self ? "Add your self-evaluation" : "Add a review"}</div>
     <div style={{ display:"flex", gap:8, flexWrap:"wrap", alignItems:"flex-end" }}>
-      {!fixedEmp && field("emp", "Employee", <select value={f.empId} onChange={e => setF({ ...f, empId: e.target.value })} style={selBox(200)}><option value="">Pick…</option>{people.map(e => <option key={e.id} value={e.id}>{e.name || e.id} ({e.id})</option>)}</select>)}
-      {field("date", "Date", <Inp need="approve" type="date" value={f.date} onChange={v => setF({ ...f, date: v })} w={150} />)}
-      {field("type", "Type", <select value={f.type} onChange={e => setF({ ...f, type: e.target.value })} style={selBox(170)}>{CDP_REVIEW_TYPES.map(t => <option key={t}>{t}</option>)}</select>)}
-      {field("reviewer", "Reviewer", <Inp need="approve" value={f.reviewer} onChange={v => setF({ ...f, reviewer: v })} placeholder={f.type === "Self-evaluation" ? "The employee" : "Name"} w={170} />)}
+      {!fixedEmp && !self && field("emp", "Employee", <select value={f.empId} onChange={e => setF({ ...f, empId: e.target.value })} style={selBox(200)}><option value="">Pick…</option>{people.map(e => <option key={e.id} value={e.id}>{e.name || e.id} ({e.id})</option>)}</select>)}
+      {field("date", "Date", <Inp need="free" type="date" value={f.date} onChange={v => setF({ ...f, date: v })} w={150} />)}
+      {!self && field("type", "Type", <select value={f.type} onChange={e => setF({ ...f, type: e.target.value })} style={selBox(170)}>{types.map(t => <option key={t}>{t}</option>)}</select>)}
+      {!self && field("reviewer", "Reviewer", <Inp need="free" value={f.reviewer} onChange={v => setF({ ...f, reviewer: v })} placeholder="Name" w={170} />)}
       {field("rating", "Rating", <select value={f.rating} onChange={e => setF({ ...f, rating: e.target.value })} style={selBox(80)}><option value="">—</option>{CDP_RATINGS.map(r => <option key={r}>{r}</option>)}</select>)}
     </div>
     <div style={{ display:"flex", gap:8, flexWrap:"wrap", marginTop:8 }}>
-      {field("strengths", "Strengths", <Inp need="approve" value={f.strengths} onChange={v => setF({ ...f, strengths: v })} />, true)}
-      {field("gaps", "Gaps", <Inp need="approve" value={f.gaps} onChange={v => setF({ ...f, gaps: v })} />, true)}
-      {field("actions", "Actions before the next review", <Inp need="approve" value={f.actions} onChange={v => setF({ ...f, actions: v })} />, true)}
+      {field("strengths", "Strengths", <Inp need="free" value={f.strengths} onChange={v => setF({ ...f, strengths: v })} />, true)}
+      {field("gaps", "Gaps", <Inp need="free" value={f.gaps} onChange={v => setF({ ...f, gaps: v })} />, true)}
+      {field("actions", "Actions before the next review", <Inp need="free" value={f.actions} onChange={v => setF({ ...f, actions: v })} />, true)}
     </div>
     <div style={{ display:"flex", gap:10, alignItems:"center", marginTop:10 }}>
-      <Btn small need="approve" onClick={save}>Save review</Btn>
+      <Btn small need="free" onClick={busy ? undefined : save}>{busy ? "Saving…" : self ? "Save self-evaluation" : "Save review"}</Btn>
       {err && <span role="alert" style={{ fontSize:12.5, color:C.s1 }}>{err}</span>}
-      <span style={{ fontSize:12, color:C.dim }}>Ratings A (best) to E. The year-end appraisal rating is the one the promotion table checks.</span>
+      <span style={{ fontSize:12, color:C.dim }}>Ratings A (best) to E. {self ? "Only you and Competency managers and admins see it." : "The promotion table checks the latest year-end appraisal since the step started. Each person adds their own self-evaluation."}</span>
     </div>
   </div>;
 }
-function CdpReviewList({ state, set, reviews, showName }) {
-  const { can } = usePerm();
+function CdpReviewList({ state, reviews, showName }) {
+  const cdp = useContext(CdpCtx);
   const [confirm, setConfirm] = useState(null);
-  const nameOf = id => (state.employees || []).find(e => e.id === id)?.name || id;
+  const nameOf = id => (state.employees || []).find(e => cdpSameId(e.id, id))?.name || id;
   if (!reviews.length) return <p style={{ fontSize:12.5, color:C.dim }}>No reviews yet.</p>;
   return <Scroll><T minW={showName ? 1000 : 860} heads={[...(showName ? ["Employee"] : []), "Date", "Type", "Reviewer", "Rating", "Strengths", "Gaps", "Actions", ""]}>
     {reviews.map(r => <tr key={r.id}>
@@ -3934,23 +3942,22 @@ function CdpReviewList({ state, set, reviews, showName }) {
       <td style={{ ...ui.td, fontSize:12.5, minWidth:140 }}>{r.strengths || "—"}</td>
       <td style={{ ...ui.td, fontSize:12.5, minWidth:140 }}>{r.gaps || "—"}</td>
       <td style={{ ...ui.td, fontSize:12.5, minWidth:140 }}>{r.actions || "—"}</td>
-      <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{can.approve && (confirm === r.id
-        ? <span style={{ display:"inline-flex", gap:4 }}><Btn small danger need="approve" onClick={() => { set(s => ({ ...s, cdpReviews: (s.cdpReviews || []).filter(x => x.id !== r.id) })); setConfirm(null); }}>Delete</Btn><Btn small tone="ghost" need="free" onClick={() => setConfirm(null)}>Keep</Btn></span>
+      <td style={{ ...ui.td, whiteSpace:"nowrap" }}>{cdp.approve && (confirm === r.id
+        ? <span style={{ display:"inline-flex", gap:4 }}><Btn small danger need="approve" onClick={() => { cdp.delReview(r.id); setConfirm(null); }}>Delete</Btn><Btn small tone="ghost" need="free" onClick={() => setConfirm(null)}>Keep</Btn></span>
         : <Btn small tone="ghost" danger need="approve" onClick={() => setConfirm(r.id)}>Delete</Btn>)}</td>
     </tr>)}
   </T></Scroll>;
 }
 
-function CdpReviewsSection({ state, set, d }) {
+function CdpReviewsSection({ state, d }) {
   const people = useCdpPeople(state, d);
-  const { can, hostManaged } = usePerm();
+  const cdp = useContext(CdpCtx);
   const [who, setWho] = useState("");
   const t0 = cdpISO(today());
   const soon = cdpISO(addMonths(today(), 1));
   const schedule = [...people].sort((a, b) => a.status.nextReview.localeCompare(b.status.nextReview));
-  const mine = new Set(people.map(x => x.emp.id));
-  const seen = (state.cdpReviews || []).filter(r => can.approve || !hostManaged || mine.has(r.empId));
-  const all = seen.filter(r => !who || r.empId === who).sort((a, b) => b.date.localeCompare(a.date));
+  const seen = cdp.reviews;
+  const all = seen.filter(r => !who || cdpSameId(r.empId, who)).sort((a, b) => b.date.localeCompare(a.date));
   const quarterStart = (() => { const n = today(); return cdpISO(new Date(n.getFullYear(), Math.floor(n.getMonth() / 3) * 3, 1)); })();
   return <>
     <Section title="Review schedule" sub="The booklet asks for a management review every quarter, a self-evaluation, and a year-end appraisal. The next review is due three months after the last quarterly review or appraisal (or after the step start when there is none).">
@@ -3972,8 +3979,8 @@ function CdpReviewsSection({ state, set, d }) {
       </T></Scroll>
     </Section>
     <Section title="Reviews" actions={<label style={{ fontSize:11.5, color:C.dim }}>Employee <select value={who} onChange={e => setWho(e.target.value)} style={selBox(200)}><option value="">Everyone</option>{people.map(x => <option key={x.emp.id} value={x.emp.id}>{x.emp.name || x.emp.id}</option>)}</select></label>}>
-      <CdpReviewForm key={who || "any"} state={state} set={set} empId={who || undefined} />
-      <CdpReviewList state={state} set={set} reviews={all} showName={!who} />
+      <CdpReviewForm key={who || "any"} state={state} empId={who || undefined} />
+      <CdpReviewList state={state} reviews={all} showName={!who && cdp.approve} />
     </Section>
   </>;
 }
@@ -4004,7 +4011,7 @@ function CdpReference({ state }) {
         {st.competency.length > 0 && <div><div style={{ ...cdpCap, marginBottom:4 }}>Table 5 · service competency</div>
           <table style={{ width:"100%", borderCollapse:"collapse", ...small }}><tbody>{st.competency.map(c => <tr key={c.element} style={{ borderBottom:`1px solid ${C.line}` }}><td style={{ padding:"3px 4px" }}>{c.element}</td><td style={{ padding:"3px 4px", ...cdpMono }}>L{c.level}</td><td style={{ padding:"3px 4px", textAlign:"right", color: c.required ? C.ink : C.dim, fontWeight: c.required ? 600 : 400 }}>{c.required ? "Required" : "Optional"}</td></tr>)}</tbody></table></div>}
         <div><div style={{ ...cdpCap, marginBottom:4 }}>Table 6 · promotion</div>
-          <table style={{ width:"100%", borderCollapse:"collapse", ...small }}><tbody>{st.promotion.map(p => <tr key={p.key} style={{ borderBottom:`1px solid ${C.line}` }}><td style={{ padding:"3px 4px" }}>{p.label}</td><td style={{ padding:"3px 4px", textAlign:"right", ...cdpMono, whiteSpace:"nowrap" }}>{p.unit === "%" ? `${p.target}%` : p.unit === "rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target}</td></tr>)}</tbody></table></div>
+          <table style={{ width:"100%", borderCollapse:"collapse", ...small }}><tbody>{st.promotion.map(p => <tr key={p.key} style={{ borderBottom:`1px solid ${C.line}` }}><td style={{ padding:"3px 4px" }}>{p.label}</td><td style={{ padding:"3px 4px", textAlign:"right", ...cdpMono, whiteSpace:"nowrap" }}>{cdpTargetLabel(p)}</td></tr>)}</tbody></table></div>
       </div>
     </div>)}
   </Section>;
@@ -4025,7 +4032,7 @@ function buildCdpRecordHTML({ emp, status, reviews, genAt }) {
   const certs = status.certs.map(c => `<tr>${td(esc(c.name))}${td(req(c))}${td(esc(c.detail))}${td(mark(c.met, c.linked))}</tr>`).join("");
   const svcs = status.services.map(s => `<tr>${td(esc(s.name))}${td(req(s))}${td(`L${s.level}`)}${td(s.reached === null ? "—" : `L${s.reached}`)}${td(`${s.jobs.supervised} / ${s.jobs.unsupervised}`)}${td(esc(s.exempt ? `Exempted by ${s.exempt.by}: ${s.exempt.reason}` : s.detail))}${td(mark(s.met, s.linked))}</tr>`).join("");
   const jobs = status.jobs.map(g => `<tr>${td(esc(g.label))}${td(esc(g.detail))}${td(mark(g.met))}</tr>`).join("");
-  const promo = status.promotion.map(p => `<tr>${td(esc(p.label))}${td(esc(p.unit === "%" ? `${p.target}%` : p.unit === "rating" ? `Min ${p.target}` : p.unit === "days" ? `${p.target} days` : p.target))}${td(esc(p.detail))}${td(mark(p.met))}</tr>`).join("");
+  const promo = status.promotion.map(p => `<tr>${td(esc(p.label))}${td(esc(cdpTargetLabel(p)))}${td(esc(p.detail))}${td(mark(p.met))}</tr>`).join("");
   const revs = reviews.map(r => `<tr>${td(esc(fmtD(r.date)))}${td(esc(r.type))}${td(esc(r.reviewer || "—"))}${td(esc(r.rating || "—"))}${td(esc(r.gaps || "—"))}${td(esc(r.actions || "—"))}</tr>`).join("");
   const gaps = status.gaps.length ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:11.5px;line-height:1.6;">${status.gaps.map(g => `<li>${esc(g)}</li>`).join("")}</ul>` : `<p style="font-size:12px;">Every requirement is met.</p>`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(emp.id)} CDP record</title>
@@ -4050,7 +4057,7 @@ function buildCdpRecordHTML({ emp, status, reviews, genAt }) {
   ${st.inHouseTraining.length ? head("Table 3 · in-house training") + tbl(["Module", "Days", "", "Record", "Status"], train) : ""}
   ${st.certifications.length ? head("Table 4 · certifications") + tbl(["Certification", "", "Record", "Status"], certs) : ""}
   ${st.competency.length ? head("Table 5 · service competency") + tbl(["Service", "", "Min", "Reached", "Jobs sup. / lead", "Record", "Status"], svcs) : ""}
-  ${status.jobs.length ? head("Jobs") + tbl(["Requirement", "From job records", "Status"], jobs) : ""}
+  ${status.jobs.length ? head("Jobs, for information") + tbl(["Requirement", "From job records", "Status"], jobs) : ""}
   ${head("Table 6 · promotion requirements")}${tbl(["Requirement", "Required", "Value", "Status"], promo)}
   ${head("Reviews")}${tbl(["Date", "Type", "Reviewer", "Rating", "Gaps", "Actions"], revs || `<tr>${td("No reviews yet.", "color:#5C6660;")}</tr>`)}
   <div style="display:flex;gap:30px;margin-top:28px;font-size:11px;color:#5C6660;">
@@ -4062,19 +4069,23 @@ function buildCdpRecordHTML({ emp, status, reviews, genAt }) {
 /* The Career Development Plan. 6z.40: it opens on its own as SLK Career Development, where the header's tabs pick the
    sub-tab (sub); Competency no longer shows it. */
 const FULL_CDP_SUBS = ["CDP Progress", "Reviews", "Reference"];
-function CDP({ state, set, d, sub }) {
-  const { role } = usePerm();
+function CDP({ state, d, sub }) {
+  const perm = usePerm();
+  const cdp = useContext(CdpCtx);
+  const { role } = perm;
   const roleDef = resolveRole(state.roleDefs, role);
   const CDP_SUBS = allowedSubTabs(roleDef, "CDP", FULL_CDP_SUBS);
   const [ownSub, setCdpSub] = useState(CDP_SUBS[0] || "CDP Progress");
   const cdpSub = sub || ownSub;
   useEffect(() => { if (CDP_SUBS.length && !CDP_SUBS.includes(cdpSub)) setCdpSub(CDP_SUBS[0]); }, [CDP_SUBS.join("|")]);
-  return <>
+  // in the plan, what a role may change is the server's answer (6z.77), not the role definition
+  return <PermCtx.Provider value={{ ...perm, can: { ...perm.can, approve: cdp.approve } }}>
+    {cdp.error && <div role="alert" style={{ background:C.dangerBg, border:`1px solid ${C.s1}`, borderRadius:6, padding:"8px 12px", fontSize:13, marginBottom:12 }}>{cdp.error}</div>}
     {!sub && <CdpPills value={cdpSub} onChange={setCdpSub} opts={CDP_SUBS.map(s => [s, s])} />}
-    {cdpSub === "CDP Progress" && <CdpProgressSection state={state} set={set} d={d} />}
-    {cdpSub === "Reviews" && <CdpReviewsSection state={state} set={set} d={d} />}
+    {cdpSub === "CDP Progress" && <CdpProgressSection state={state} d={d} />}
+    {cdpSub === "Reviews" && <CdpReviewsSection state={state} d={d} />}
     {cdpSub === "Reference" && <CdpReference state={state} />}
-  </>;
+  </PermCtx.Provider>;
 }
 
 function GroupedElementSelect({ value, onChange, catalog, exclude = [], w = 300, need = "edit" }) {
@@ -6950,7 +6961,7 @@ function Tools({ state, set, d }) {
 }
 
 /* host (6z.34): { user, name, admin, canEdit, theme, seed } from SLK Ops. Without it the app runs as it did standalone. */
-export default function App({ host } = {}) {
+function CompetencySystem({ host } = {}) {
   /* 6z.40: SLK Career Development is this module with only the Career Development Plan, under its own header */
   const career = host?.mode === "career";
   const [state, setStateRaw] = useState(() => host?.seed ? slkSeedState(host.seed) : JSON.parse(JSON.stringify(SEED)));
@@ -7068,9 +7079,7 @@ export default function App({ host } = {}) {
     ? allowedSubTabs(roleDef, "CDP", FULL_CDP_SUBS)
     : ALL_TABS.filter(t => (roleDef.tabs || ALL_TABS).includes(t) && !(host && t === "CDP"));
   const linkedIds = useMemo(() => new Set((host?.people || []).map(p => String(p.employee_id || p.username).toLowerCase())), [peopleKey]);
-  const ownPerson = (host?.people || []).find(p => String(p.username).toLowerCase() === String(user || "").toLowerCase());
-  const ownId = String(ownPerson?.employee_id || ownPerson?.username || user || "").toLowerCase();
-  const perm = { role, can, roster, user, tabs: visibleTabs, hostManaged: !!host, linkedIds, ownId,
+  const perm = { role, can, roster, user, tabs: visibleTabs, hostManaged: !!host, linkedIds,
     setRole: (n, r) => saveRoster({ ...roster, [n]: r }),
     removeUser: n => { const next = { ...roster }; delete next[n]; saveRoster(next); } };
   useEffect(() => { if (visibleTabs.length && !visibleTabs.includes(tab)) setTab(visibleTabs[0]); }, [visibleTabs.join("|")]);
@@ -7438,14 +7447,14 @@ export default function App({ host } = {}) {
         {!storageOK && <div style={{ background:C.dangerBg, border:`1px solid ${C.s1}`, borderRadius:6, padding:"8px 12px", fontSize:13, marginBottom:14 }}>
           <b>Cloud save failed</b> — {saveError || "changes are in memory only"}. Retrying automatically in the background; use Data → Export JSON to back up now if this persists.
         </div>}
-        {career && <CDP state={state} set={set} d={d} sub={tab} />}
+        {career && <CDP state={state} d={d} sub={tab} />}
         {!career && <>
         {tab === "Dashboard" && <Dashboard state={state} d={d} />}
         {tab === "Administration" && <Administration state={state} set={set} saveState={saveShared} storageOK={storageOK} lastBackupAt={lastBackupAt} backupList={backupList} runBackup={() => runBackupIfDue(true)} restoreBackup={restoreBackup} />}
         {tab === "Progression" && <Progression state={state} set={set} d={d} recalc={recalc} />}
         {tab === "Proficiency" && <Proficiency state={state} d={d} recalc={recalc} />}
         {tab === "Matrix" && <MatrixView state={state} d={d} recalc={recalc} />}
-        {tab === "CDP" && <CDP state={state} set={set} d={d} />}
+        {tab === "CDP" && <CDP state={state} d={d} />}
         {/* 6z.54: the Risk Tool and Crew Check are Operations → Job Risk Profile */}
         </>}
         <datalist id="elements">{[...new Set(state.catalog.map(r => r.element).filter(Boolean))].map(c => <option key={c} value={c} />)}</datalist>
@@ -7461,3 +7470,9 @@ export const _risk = {
   normalizeReq: s => normalizeReq(s), slkSeedState: s => slkSeedState(s), syncSlkPeople: (s, p, a) => syncSlkPeople(s, p, a),
   deriveState: s => deriveState(s), certsForRole: (s, r) => certsForRole(s, r), computeCertStatus: (s, e, c) => computeCertStatus(s, e, c), certStatusCode: st => certStatusCode(st),
 };
+
+/* 6z.77: the CDP records and reviews come from SLK Ops with the host, outside the shared dataset. */
+const CDP_NONE = { approve:false, ownId:"", progress:[], reviews:[], patch:async () => {}, addReview:async () => {}, delReview:async () => {} };
+export default function App(props) {
+  return <CdpCtx.Provider value={props.host?.cdp || CDP_NONE}><CompetencySystem {...props} /></CdpCtx.Provider>;
+}

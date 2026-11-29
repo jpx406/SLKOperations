@@ -21,6 +21,7 @@ import { inventory } from './inventory';
 import { preJobNotes } from './preJobNotes';
 import { jra } from './jra';
 import { knowledge } from './knowledge';
+import { cdp } from './cdp';
 import { competency } from './competency';
 import { quickPlan } from './quickPlan';
 import { signatures } from './signatures';
@@ -288,6 +289,7 @@ app.route('/joblog', jobLogs);
 app.route('/log-options', logOptions);
 app.route('/knowledge', knowledge);
 // the Competency module's storage (6z.34)
+app.route('/competency/cdp', cdp);
 app.route('/competency', competency);
 app.route('/quick-plan', quickPlan);
 app.route('/signatures', signatures);

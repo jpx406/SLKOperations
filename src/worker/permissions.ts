@@ -271,6 +271,7 @@ export const READ_RULES: { re: RegExp; menus: string[] | 'any' }[] = [
   { re: /^\/api\/knowledge\/settings\/copies\/[^/]+\/template$/, menus: ['knowledge_hub'] },
   { re: /^\/api\/quick-plan$/, menus: ['quick_plan'] },
   { re: /^\/api\/competency\/(kv|kv-list)$/, menus: ['competency', 'career_development'] },
+  { re: /^\/api\/competency\/cdp$/, menus: ['competency', 'career_development'] },
   { re: /^\/api\/competency\/slk-seed$/, menus: ['competency', 'career_development', 'job_risk_profile'] },
   { re: /^\/api\/competency\/risk-data$/, menus: ['competency', 'job_risk_profile'] },
   { re: /^\/api\/competency\/users\/unlinked$/, menus: ['users'] },
@@ -295,6 +296,10 @@ export const OPEN_WRITES: { method: string; re: RegExp }[] = [
   // the Competency data store serves Competency and Career Development (6z.40): the route checks either right
   { method: 'PUT', re: /^\/api\/competency\/kv$/ },
   { method: 'DELETE', re: /^\/api\/competency\/kv$/ },
+  // CDP records and reviews (6z.77): the route checks the approve right, or that a self-evaluation is the person's own
+  { method: 'PUT', re: /^\/api\/competency\/cdp\/records\/[^/]+$/ },
+  { method: 'POST', re: /^\/api\/competency\/cdp\/reviews$/ },
+  { method: 'DELETE', re: /^\/api\/competency\/cdp\/reviews\/[^/]+$/ },
   // Competency exam import: the route checks the Competency edit right (menus or Competency's own user list)
   { method: 'POST', re: /^\/api\/ai\/exam-import$/ },
   { method: 'POST', re: /^\/api\/auth\/login$/ },

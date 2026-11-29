@@ -94,6 +94,7 @@ describe('a person\'s status', () => {
     expect(s.dueDate).toBe('2027-06-01');
     expect(cdpVerdict(s)).toBe('In progress');
     expect(s.gaps.length).toBe(s.total);
+    expect(s.gaps.join(' ')).not.toMatch(/jobs under supervision/);
   });
 
   it('reads certificates, levels and training passes from the records', () => {
@@ -140,18 +141,41 @@ describe('a person\'s status', () => {
     expect(s.promotion.find((p) => p.key === 'locationProject')).toMatchObject({ value: null, met: false, detail: 'Not entered' });
   });
 
+  it('ignores an appraisal from the step before', () => {
+    const s = cdpStatus(base('OP1', { reviews: [{ id: 'a', empId: 'x', date: '2024-12-31', type: 'Year-end appraisal', rating: 'A' }] }));
+    expect(s.appraisal).toBeNull();
+  });
+
+  it('asks for break-outs on four different services, and 6 months as lead operator at Operator Step 4', () => {
+    const p = (els: string[]) => cdpStatus(base('OP4', { assessments: els.map((element) => ({ date: '2025-06-01', type: 'Break Out', result: 'Pass', element })) })).promotion.find((x) => x.key === 'breakOutForms')!;
+    expect(p(['A', 'A', 'B', 'C'])).toMatchObject({ value: 3, met: false });
+    expect(p(['A', 'B', 'C', 'D'])).toMatchObject({ value: 4, met: true });
+    expect(step('OP4').promotion.find((x) => x.key === 'leadOperatorMonths')!.target).toBe(6);
+    expect(step('FS1').promotion.some((x) => x.key === 'leadOperatorMonths')).toBe(false);
+  });
+
+  it('counts 20 jobs in all without supervision at Operator Step 2, for information', () => {
+    const jobs = Array.from({ length: 20 }, (_, i) => ({ job: `J${i}`, date: '2025-06-01', element: i % 2 ? 'A' : 'B', role: 'Lead Operator', validation: 'Approved' }));
+    const s = cdpStatus(base('OP2', { jobs }));
+    expect(s.jobs).toMatchObject([{ value: 20, met: true }]);
+    expect([s.done, s.total]).toEqual([cdpStatus(base('OP2')).done, cdpStatus(base('OP2')).total]);
+  });
+
   it('makes optional items required as targets and lets an exemption meet a service', () => {
     const s = cdpStatus(base('OP1', {
-      progress: { empId: 'x', targets: { 'cert:Well Control': true, 'svc:Jarring': true }, exemptions: { 'svc:Gas Lift': { by: 'Ops Manager', date: '2026-01-01', reason: 'Rare' } } },
+      progress: { empId: 'x', targets: { 'OP1|cert:Well Control': true, 'OP1|svc:Jarring': true, 'OP2|svc:Fishing Tools': true }, exemptions: { 'OP1|svc:Gas Lift': { by: 'Ops Manager', date: '2026-01-01', reason: 'Rare' } } },
     }));
     expect(s.certs.find((c) => c.name === 'Well Control')).toMatchObject({ required: true, target: true });
     expect(s.services.find((c) => c.name === 'Jarring')).toMatchObject({ required: true, target: true });
+    expect(s.services.find((c) => c.name === 'Fishing Tools')).toMatchObject({ required: false, target: false });
     expect(s.services.find((c) => c.name === 'Gas Lift')).toMatchObject({ met: true, detail: 'Exempted by Ops Manager' });
   });
 
   it('is ready only when every requirement is met and the time is served', () => {
     const s0 = base('FS4', { stepStart: '2025-06-01' });
-    const values = { hseTrainingPct: 100, hseSqPct: 100, tenderParticipation: 1, clientSupportDays: 150, supervisoryDays: 360, countryProject: 1, technicalControl: 1, managerLetter: 1 };
+    const values = Object.fromEntries(Object.entries({ hseTrainingPct: 100, hseSqPct: 100, tenderParticipation: 1, clientSupportDays: 150, supervisoryDays: 360, countryProject: 1, technicalControl: 1, managerLetter: 1 }).map(([k, v]) => [`FS4|${k}`, v]));
+    // the same values typed in at another step do not count here
+    expect(cdpStatus({ ...s0, progress: { empId: 'x', values: { 'FS3|managerLetter': 1 } } }).promotion.find((p) => p.key === 'managerLetter')!.met).toBe(false);
     const reviews = [{ id: 'r', empId: 'x', date: '2026-10-01', type: 'Year-end appraisal', rating: 'B' }];
     const notYet = cdpStatus({ ...s0, progress: { empId: 'x', values }, reviews });
     expect(notYet.requirementsMet).toBe(true);

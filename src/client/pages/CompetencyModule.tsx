@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Component, Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { lazyRetry } from '../staleBuild';
 import type { CompetencyHost } from '../competency/App';
 import { installCompetencyStorage } from '../competency/storage';
@@ -37,20 +37,45 @@ function useAppTheme(): 'light' | 'dark' {
   return theme;
 }
 
+/** CDP records and reviews (6z.77): read and changed on the server, which sends each person only what they may see. */
+function useCdp() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['competency-cdp'], queryFn: () => api<Pick<Cdp, 'approve' | 'ownId' | 'progress' | 'reviews'>>('/competency/cdp') });
+  const [error, setError] = useState('');
+  const cdp = useMemo<Cdp | undefined>(() => {
+    if (!q.data) return undefined;
+    const refresh = () => qc.invalidateQueries({ queryKey: ['competency-cdp'] });
+    const change = async (what: string, fn: () => Promise<unknown>) => {
+      setError('');
+      try { await fn(); } catch (e) { setError(`${what} was not saved: ${(e as Error).message}`); } finally { await refresh(); }
+    };
+    return {
+      ...q.data, error,
+      patch: (empId, json) => change('The change', () => api(`/competency/cdp/records/${encodeURIComponent(empId)}`, { method: 'PUT', json })),
+      addReview: async (json) => { await api('/competency/cdp/reviews', { method: 'POST', json }); await refresh(); },
+      delReview: (id) => change('The delete', () => api(`/competency/cdp/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' })),
+    };
+  }, [q.data, error, qc]);
+  return { q, cdp };
+}
+type Cdp = NonNullable<CompetencyHost['cdp']>;
+
 export function CompetencyModule({ mode = 'competency' }: { mode?: 'competency' | 'career' }) {
   const { data: me } = useMe();
   const theme = useAppTheme();
   const seed = useQuery({ queryKey: ['competency-seed'], queryFn: () => api<CompetencyHost['seed']>('/competency/slk-seed'), staleTime: Infinity });
   // Competency users and their roles are set in Users & Roles (6z.35)
   const people = useQuery({ queryKey: ['competency-users'], queryFn: () => api<{ profiles: NonNullable<CompetencyHost['people']>; adopted: boolean }>('/competency/users') });
-  if (!me || seed.isPending || people.isPending) return <Skeleton className="h-96" />;
+  const { q: cdpQ, cdp } = useCdp();
+  if (!me || seed.isPending || people.isPending || cdpQ.isPending) return <Skeleton className="h-96" />;
   if (seed.isError) return <Banner tone="danger">{seed.error.message}</Banner>;
   if (people.isError) return <Banner tone="danger">{people.error.message}</Banner>;
+  if (cdpQ.isError && !cdp) return <Banner tone="danger">{cdpQ.error.message}</Banner>;
   const mine = people.data.profiles.find((p) => p.username.toLowerCase() === me.username.toLowerCase());
   installCompetencyStorage();
   const host: CompetencyHost = {
     user: me.username, name: me.fullName, admin: me.role === 'admin', canEdit: !!(mode === 'career' ? me.menus.career_development?.edit : me.menus.competency?.edit), mode,
-    theme, seed: seed.data, competencyRole: mine?.role, people: people.data.profiles, peopleAdopted: people.data.adopted,
+    theme, seed: seed.data, competencyRole: mine?.role, people: people.data.profiles, peopleAdopted: people.data.adopted, cdp,
   };
   return (
     // the module brings its own header and tabs, full width under the SLK Ops bar

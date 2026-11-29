@@ -2146,3 +2146,12 @@ The wireline-based plan of 6z.34 is replaced by the NESR slickline booklets (Ope
 Owner's decisions: track set in Users & Roles with a default from the position; add missing catalog items and link the rest; appraisal scale A to E; quarterly reviews, counts from records, targets and exemptions, printable record.
 
 **Verified:** `npm run check` (579 Node, 48 Worker tests). Tables 1, 4 and 5 compared with the PDFs by text position (Table 1 of the Field Specialist Step 4 has none). In the preview: target, exemption, year-end appraisal, print, reload; all screens at 1280 and 390 px, no console errors, no sideways scroll. Not deployed.
+
+## 6z.77 CDP: the owner's decisions, and reviews kept on the server
+
+- **Rules:** job counts are for information and do not hold up a promotion (Observer counts as supervised). Operator Step 2 asks for 20 jobs without supervision in all. Break-outs: 4 different services. Operator Step 4 also asks for 6 months as lead operator. Only a year-end appraisal since the step started counts. The grade rule is the same on both tracks; supervisors default to Field Specialist. After Operator Step 4 the CDP file tells the admin to set Field Specialist and G7.
+- **Privacy** (migration 0044, `src/worker/cdp.ts`): CDP values and reviews are in `cdp_records` and `cdp_reviews`, not in the shared dataset. The server sends a person their own only; approvers (SLK Ops admins, and Competency roles Super Admin, Admin and Manager, a fixed list) get everyone's. Nobody but an admin changes their own record, and nobody reviews themself except with a self-evaluation, which each person enters. Change history holds no rating or comment.
+- **Values belong to a step:** promotion values, targets and exemptions are keyed by step, so they do not count toward the next one.
+- Values typed into the earlier CDP Progress screen stay in the dataset but are no longer read.
+
+**Verified:** `npm run check` (585 Node, 56 Worker tests; 8 on who reads and changes what). In the preview as an approver (module done by hand, exemption, value, appraisal, reload) and with a non-approver's server reply (own row only, fields locked, self-evaluation form), 1280 and 390 px, no console errors, no sideways scroll. Not deployed.

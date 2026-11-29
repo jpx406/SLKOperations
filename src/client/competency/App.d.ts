@@ -1,6 +1,7 @@
 // Types for the Competency module (App.jsx, the NESR Competency Framework System converted to slickline, 6z.34).
 // The module itself is plain JSX; this is what SLK Ops hands it.
 import type { ReactElement } from 'react';
+import type { CdpProgressRow, CdpReview } from '../../shared/cdpBooklet';
 
 export interface CompetencyHost {
   /** The SLK Ops username of the person signed in (their WIREGUARD employee ID). */
@@ -21,6 +22,13 @@ export interface CompetencyHost {
   people?: { username: string; employee_id: string | null; role: string; position: string | null; grade: number | null; segment: string; location: string | null; hire_date: string | null; mentor: string | null; status: string; name: string; email: string | null; country: string; step?: string; track?: string; step_start?: string | null; notes?: string | null }[];
   /** The register's own details were brought into Users & Roles, which from then on owns every field (6z.75). */
   peopleAdopted?: boolean;
+  /** CDP records and reviews (6z.77): the person's own, or everyone's for an approver. */
+  cdp?: {
+    approve: boolean; ownId: string; progress: CdpProgressRow[]; reviews: CdpReview[]; error: string;
+    patch(empId: string, change: Record<string, Record<string, unknown>>): Promise<void>;
+    addReview(review: Record<string, unknown>): Promise<void>;
+    delReview(id: string): Promise<void>;
+  };
   /** What a new dataset starts from: SLK's people, services and countries. */
   seed: { employees: { id: string; name: string; country: string; crew_role: string | null; title: string; email: string | null }[]; services: [string, string][]; countries: string[] };
 }

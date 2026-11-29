@@ -43,7 +43,7 @@ export interface CdpService { element: string; level: number; required: boolean;
 /** A job count the booklet asks for. supervised: as second operator, assistant or observer; unsupervised: as lead
  *  operator. perService: the count applies to every target service, not in total. */
 export interface CdpJobGate { key: string; label: string; target: number; mode: 'supervised' | 'unsupervised'; perService: boolean }
-export type CdpPromoUnit = 'count' | '%' | 'days' | 'rating' | 'table';
+export type CdpPromoUnit = 'count' | '%' | 'days' | 'months' | 'rating' | 'table';
 /** A line of the promotion table (Table 6). source says where its value comes from when it is not typed in. */
 export interface CdpPromo {
   key: string; label: string; target: number | string; unit: CdpPromoUnit;
@@ -120,13 +120,14 @@ const P = {
   training: { key: 'inHouse', label: 'In-house training (Table 3)', target: 'Table 3', unit: 'table', source: 'training' } as CdpPromo,
   certs: { key: 'certs', label: 'Product line certifications (Table 4)', target: 'Table 4', unit: 'table', source: 'certs' } as CdpPromo,
   services: { key: 'competency', label: 'Competency (Table 5)', target: 'Table 5', unit: 'table', source: 'services' } as CdpPromo,
-  breakOut: { key: 'breakOutForms', label: 'Break-out forms for target services', target: 1, unit: 'count', source: 'assessment:Break Out' } as CdpPromo,
+  breakOut: { key: 'breakOutForms', label: 'Break-outs passed, common location services', target: 4, unit: 'count', source: 'assessment:Break Out' } as CdpPromo,
   control: (label: string): CdpPromo => ({ key: 'technicalControl', label, target: 1, unit: 'count', source: 'assessment:Technical Control' }),
   locationProject: { key: 'locationProject', label: 'Location project', target: 1, unit: 'count' } as CdpPromo,
   letter: { key: 'managerLetter', label: 'Manager recommendation letter', target: 1, unit: 'count' } as CdpPromo,
 };
 const supervised = (n: number, perService: boolean): CdpJobGate => ({ key: perService ? 'jobsSupervisedPerService' : 'jobsSupervised', label: perService ? `At least ${n} jobs under supervision for each target service` : `At least ${n} jobs under supervision`, target: n, mode: 'supervised', perService });
-const unsupervised = (n: number): CdpJobGate => ({ key: 'jobsUnsupervisedPerService', label: `At least ${n} jobs without supervision for each target service`, target: n, mode: 'unsupervised', perService: true });
+/* Operator Step 2: the overview asks for 20 jobs in all, Table 2 for 20 per target service; the owner chose 20 in all (6z.77). */
+const unsupervised = (n: number): CdpJobGate => ({ key: 'jobsUnsupervised', label: `At least ${n} jobs without supervision`, target: n, mode: 'unsupervised', perService: false });
 
 export const CDP_BOOKLET: CdpStep[] = [
   {
@@ -163,7 +164,8 @@ export const CDP_BOOKLET: CdpStep[] = [
     summary: [{ task: 'Field Specialist Self Training Program (STP)', days: 'Open' }, { task: 'Segment specific in-house training', days: 20 }, { task: 'Electronic lab exposure', days: 7 }, { task: 'Field operations and equipment as supervisor, under supervision', days: 30 }, { task: 'Job design, preparation and execution under supervision; competency levels and certifications as supervisor', days: 459 }, { task: 'Active HSE / operations meeting attendance', days: 'Open' }, { task: 'HSE and technical presentations', days: 12 }, { task: 'Break-out and technical controls', days: 12 }],
     inHouseTraining: TRAIN_FS1, certifications: CERTS_FULL, competency: services(all(2), FIRST8),
     jobs: [supervised(10, true)],
-    promotion: [P.hseMeetings(12), P.techPresentations(12), P.hseTraining, P.hseReports, P.appraisal('C'), P.training, P.certs, P.services, P.breakOut, P.control('Step technical control'), P.letter],
+    promotion: [P.hseMeetings(12), P.techPresentations(12), P.hseTraining, P.hseReports, P.appraisal('C'), P.training, P.certs, P.services, P.breakOut, P.control('Step technical control'),
+      { key: 'leadOperatorMonths', label: 'Lead operator role', target: 6, unit: 'months' }, P.letter],
   },
   {
     key: 'FS1', track: 'FS', num: 1, stage: 1, stepLabel: 'Step 1', from: 'Field Specialist Trainee', to: 'Field Specialist Level I', name: 'Field Specialist Trainee → Field Specialist Level I',
@@ -294,7 +296,8 @@ export interface CdpReview {
 }
 /** A person's CDP record: typed-in promotion values, ticks for in-house modules done outside the training records,
  *  optional items made required for their location (targets), and service exemptions approved by the Operations
- *  Manager. Keys of targets and exemptions: "cert:<booklet name>", "svc:<booklet name>", "train:<booklet name>". */
+ *  Manager. Keys of values, targets and exemptions start with the
+ *  step ("OP1|hseMeetings", "FS2|svc:Jarring"); modules done by hand are keyed by module, whatever the step. */
 export interface CdpProgressRow {
   empId: string;
   values?: Record<string, number | string | boolean | ''>;
@@ -346,9 +349,14 @@ export interface CdpStatus {
 export const SUPERVISED_ROLES = ['Second Operator', 'Assist', 'Observer'];
 export const UNSUPERVISED_ROLES = ['Lead Operator'];
 
+/** How a step's own value, target or exemption is keyed in a person's record. */
+export const cdpStepValueKey = (stepKey: string, key: string) => `${stepKey}|${key}`;
+
 /** Everything one person's step asks for, what the records say, and whether they can be put forward for promotion. */
 export function cdpStatus(x: CdpInputs): CdpStatus {
   const { step, progress } = x;
+  // values, targets and exemptions belong to a step: the ones of the step before do not count in the next
+  const key = (k: string) => cdpStepValueKey(step.key, k);
   const targets = progress?.targets ?? {};
   const exemptions = progress?.exemptions ?? {};
   const since = x.stepStart ?? '0000-00-00';
@@ -363,7 +371,7 @@ export function cdpStatus(x: CdpInputs): CdpStatus {
     const catalogName = t.linkedName || t.name;
     const pass = x.trainingPass(catalogName);
     const ticked = !!progress?.inHouseDone?.[t.name];
-    const target = !!targets[`train:${t.name}`];
+    const target = !!targets[key(`train:${t.name}`)];
     const met = !!pass || ticked;
     return { kind: 'train', name: t.name, catalogName, linked: pass !== undefined, required: t.required !== false || target, target, exempt: null, met, days: t.days,
       detail: pass ? `Passed ${pass}` : ticked ? 'Marked done' : pass === undefined ? 'Not in the training catalog' : 'No pass recorded' };
@@ -371,15 +379,15 @@ export function cdpStatus(x: CdpInputs): CdpStatus {
   const certs: CdpItem[] = step.certifications.map((c) => {
     const catalogName = c.linkedName || c.name;
     const st = x.cert(catalogName);
-    const target = !!targets[`cert:${c.name}`];
+    const target = !!targets[key(`cert:${c.name}`)];
     return { kind: 'cert', name: c.name, catalogName, linked: st !== null, required: c.required || target, target, exempt: null,
       met: !!st?.met, detail: st ? st.detail : 'Not in the certification catalog' };
   });
   const services: CdpItem[] = step.competency.map((s) => {
     const catalogName = s.linkedName || s.element;
     const reached = x.level(catalogName);
-    const target = !!targets[`svc:${s.element}`];
-    const exempt = exemptions[`svc:${s.element}`] ?? null;
+    const target = !!targets[key(`svc:${s.element}`)];
+    const exempt = exemptions[key(`svc:${s.element}`)] ?? null;
     const jobs = { supervised: jobCount(catalogName, SUPERVISED_ROLES), unsupervised: jobCount(catalogName, UNSUPERVISED_ROLES) };
     const linked = reached !== undefined;
     const met = !!exempt || (linked && (reached ?? 0) >= s.level);
@@ -399,14 +407,17 @@ export function cdpStatus(x: CdpInputs): CdpStatus {
       detail: `${reached} of ${targetServices.length} target services` };
   });
 
+  const inStep = (d: unknown) => (iso(d) ?? '') >= since;
   const reviewsAsc = [...x.reviews].filter((r) => iso(r.date)).sort((a, b) => a.date.localeCompare(b.date));
-  const yearEnd = [...reviewsAsc].reverse().find((r) => r.type === 'Year-end appraisal' && r.rating);
+  const yearEnd = [...reviewsAsc].reverse().find((r) => r.type === 'Year-end appraisal' && r.rating && inStep(r.date));
   const appraisal = yearEnd ? { rating: String(yearEnd.rating), date: yearEnd.date } : null;
   const reqOf = (items: CdpItem[]) => items.filter((i) => i.required);
   const tableStatus = (items: CdpItem[]) => { const r = reqOf(items); const m = r.filter((i) => i.met).length; return { value: `${m} of ${r.length}`, met: m === r.length }; };
   const values = progress?.values ?? {};
   const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'boolean' ? (v ? 1 : 0) : parseFloat(String(v ?? '')) || 0);
-  const passedSince = (type: string) => x.assessments.filter((a) => a.type === type && a.result === 'Pass' && (iso(a.date) ?? '') >= since).length;
+  const passed = (type: string) => x.assessments.filter((a) => a.type === type && a.result === 'Pass' && inStep(a.date));
+  // break-outs are counted once per service
+  const passedSince = (type: string) => (type === 'Break Out' ? new Set(passed(type).map((a) => a.element || '')).size : passed(type).length);
 
   const promotion: CdpPromoStatus[] = step.promotion.map((p) => {
     if (p.source === 'training' || p.source === 'certs' || p.source === 'services') {
@@ -415,21 +426,22 @@ export function cdpStatus(x: CdpInputs): CdpStatus {
     }
     if (p.source === 'appraisal') {
       const met = !!appraisal && cdpRatingMeets(appraisal.rating, String(p.target));
-      return { ...p, value: appraisal?.rating ?? null, met, detail: appraisal ? `${appraisal.rating} (year-end appraisal ${appraisal.date})` : 'No year-end appraisal yet', auto: true };
+      return { ...p, value: appraisal?.rating ?? null, met, detail: appraisal ? `${appraisal.rating} (year-end appraisal ${appraisal.date})` : 'No year-end appraisal in this step yet', auto: true };
     }
     if (p.source === 'assessment:Technical Control' || p.source === 'assessment:Break Out') {
       const fromRecords = passedSince(p.source.slice('assessment:'.length));
-      const typed = num(values[p.key]);
+      const typed = num(values[key(p.key)]);
       const value = Math.max(fromRecords, typed);
       return { ...p, value, met: value >= Number(p.target), detail: fromRecords ? `${fromRecords} passed in assessments` : typed ? 'Entered by hand' : 'Not done', auto: fromRecords > 0 };
     }
-    const raw = values[p.key];
+    const raw = values[key(p.key)];
     const value = raw === '' || raw === undefined ? null : num(raw);
-    return { ...p, value, met: (value ?? 0) >= Number(p.target), detail: value === null ? 'Not entered' : p.unit === '%' ? `${value}%` : p.unit === 'days' ? `${value} days` : String(value), auto: false };
+    return { ...p, value, met: (value ?? 0) >= Number(p.target), detail: value === null ? 'Not entered' : p.unit === '%' ? `${value}%` : p.unit === 'days' || p.unit === 'months' ? `${value} ${p.unit}` : String(value), auto: false };
   });
 
   const needs = [...reqOf(training), ...reqOf(certs), ...reqOf(services)];
-  const checks = [...needs.map((i) => i.met), ...jobs.map((g) => g.met), ...promotion.filter((p) => p.unit !== 'table').map((p) => p.met)];
+  // job counts are shown for information: promotion follows Table 6 (the owner's choice, 6z.77)
+  const checks = [...needs.map((i) => i.met), ...promotion.filter((p) => p.unit !== 'table').map((p) => p.met)];
   const done = checks.filter(Boolean).length;
   const total = checks.length;
   const requirementsMet = done === total;
@@ -445,12 +457,15 @@ export function cdpStatus(x: CdpInputs): CdpStatus {
 
   const gaps = [
     ...needs.filter((i) => !i.met).map((i) => `${i.kind === 'train' ? 'Training' : i.kind === 'cert' ? 'Certification' : 'Service'}: ${i.name} (${i.detail})`),
-    ...jobs.filter((g) => !g.met).map((g) => `Jobs: ${g.label} (${g.detail})`),
     ...promotion.filter((p) => p.unit !== 'table' && !p.met).map((p) => `${p.label} (${p.detail})`),
   ];
   return { step, monthsIn, monthsNeeded, timeServed, dueDate, training, certs, services, jobs, promotion, done, total, pct: total ? Math.round((done / total) * 100) : 0,
     requirementsMet, ready: requirementsMet && timeServed, appraisal, lastReview, nextReview, reviewOverdue, gaps };
 }
+
+/** What a promotion line asks for, in a few characters. */
+export const cdpTargetLabel = (p: Pick<CdpPromo, 'target' | 'unit'>): string =>
+  p.unit === '%' ? `${p.target}%` : p.unit === 'rating' ? `Min ${p.target}` : p.unit === 'days' || p.unit === 'months' ? `${p.target} ${p.unit}` : String(p.target);
 
 /** One word for where someone stands. */
 export function cdpVerdict(s: Pick<CdpStatus, 'requirementsMet' | 'timeServed' | 'ready'>): 'Ready for promotion' | 'Requirements met' | 'Time served' | 'In progress' {
