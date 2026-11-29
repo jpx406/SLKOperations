@@ -2168,3 +2168,11 @@ From the owner's run predictor package. It was written against an older app (mig
 Owner's decisions: Run Predictor and Well Data only (tool strings from the existing diagrams and catalogue); ask for a job by DRSS and take everything including the BHA, survey on Preparation; working limit 50 % of MBL; .rpr export on. The SmartOffice manual and report are not in the repository; the sample .rpr is, for the test.
 
 **Verified:** `npm run check` (615 Node, 63 Worker tests). In the preview: survey pasted in metres on Preparation, prediction started by DRSS with run choice, stop warnings for pressure and working limit, save, PDF, .rpr, every view, 1440 and 390 px, no console errors, no sideways scroll. Not compared with a real job. Not deployed.
+
+## 6z.79 Run Predictor: choose what goes in the report
+
+- **Report** on a prediction (was PDF) opens a list of 16 parts: the 15 of the owner's package plus the least string weight and weak point. Summary, Standard (as before), Everything or None set them at once, and the choice is remembered on the device.
+- New in the PDF: cable head and stretch charts, well path, tool string drawing, survey table, and full tension, cable head and stretch tables with headings on every page.
+- The job details, answer, warnings, assumptions and planning aid notice are always in it. Long values shrink to their column.
+
+**Verified:** `npm run check` (620 Node, 63 Worker tests). In the preview: 8 of 16 at first, Everything and None made, the choice remembered, the least string weight worked out when chosen, 1280 and 390 px, no console errors. The full report's pages drawn and looked at.

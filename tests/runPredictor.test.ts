@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cleanRun, cleanSurvey, cleanWell, emptyRun, isBraided, missingInputs, parseSurvey, parseWireSize, predict, runFromJob, runSpecial, surveyColumns, toEngine, wireDefaults, type JobForRun, type RunData } from '../src/shared/runPredictor/runData';
-import { runPdf } from '../src/shared/runPredictor/runPdf';
+import { textWidth } from '../src/shared/pdf';
+import { ALL_PARTS, DEFAULT_PARTS, REPORT_PARTS, emptyParts, readParts, runPdf, type ReportPart } from '../src/shared/runPredictor/runPdf';
 
 /** A vertical 10,000 ft gas well, 0.125 in wire, 150 lb string, no pressure: everything can be worked out by hand. */
 const base = (over: Partial<RunData> = {}): RunData => ({
@@ -127,6 +128,47 @@ it('reads saved data back as it was, and cuts what is out of range', () => {
   expect((cleanRun({ ...base(), wire: { ...base().wire, limit_pct: 400 } }) as { data: RunData }).data.wire.limit_pct).toBe(90);
   expect(toEngine(base()).wire.maxTension).toBeCloseTo(1350 * 0.45359237, 3);
 });
+describe('the parts of the report', () => {
+  const full = base(); full.well.geometry = [{ top_ft: 0, length_ft: 9000, desc: '7 in casing', id_in: 6.1 }]; full.well.fluids = [{ top_ft: 0, bottom_ft: 10000, name: 'Brine', density_pcf: 70 }];
+  full.op.siwhp_psi = 15000; full.tools = [{ name: 'Stem', length_ft: 5, od_in: 1.5, weight_lb: 60, rollers_pct: 0 }];
+  const a = predict(full), special = { min_string_lb: 222, string_lb: 60, wp_min_lb: 100, wp_max_lb: 900, wp_ok: true };
+  const pdf = (parts: ReportPart[]) => new TextDecoder('latin1').decode(runPdf({ name: 'T', data: full, answer: a, special, saved: 'now', by: 'Me', parts }));
+  const title: Record<ReportPart, string> = { special: 'Least string to run in', tension_chart: 'Wire tension at surface', head_chart: 'Tension at the cable head \\(lb\\) against', stretch_chart: 'Wire stretch \\(ft\\) against', path: 'Well path', string_drawing: 'short parts drawn taller', operation: '(Operation)', wire: '(Wire) Tj', friction: 'Friction and band', string: 'Tool string, top to bottom', casing: 'Casing and tubing', fluids: '(Fluids)', survey: '(Well survey)', tension_data: 'Tension at surface \\(lb\\)', head_data: '(Tension at the cable head \\(lb\\)) Tj', stretch_data: '(Wire stretch \\(ft\\)) Tj' };
+  it('prints each one only when it is chosen', () => {
+    for (const { key } of REPORT_PARTS) {
+      if (key === 'wire') continue;   // its heading is also a label of the friction part
+      expect(pdf([key]), key).toContain(title[key]);
+      expect(pdf(ALL_PARTS.filter((x) => x !== key)), key).not.toContain(title[key]);
+    }
+    expect(pdf(['wire'])).toContain('MBL / working limit');
+    expect(pdf(ALL_PARTS.filter((x) => x !== 'wire'))).not.toContain('MBL / working limit');
+  });
+  it('always has the answer, the warnings and the notice, with nothing chosen', () => {
+    expect(a.warnings.some((w) => w.level === 'danger')).toBe(true);
+    for (const s of [pdf([]), pdf(ALL_PARTS)]) { expect(s).toContain('STOP: '); expect(s).toContain('Highest pull'); expect(s).toContain('Planning aid'); expect(s).toContain('Assumed: '); expect(s).not.toMatch(/NaN|undefined|Infinity/); }
+  });
+  it('remembers a choice, leaving out what it does not know', () => {
+    expect(readParts(['survey', 'nonsense', 'special'])).toEqual(['special', 'survey']);
+    expect(readParts([])).toEqual([]);
+    expect(readParts(null)).toBeNull();
+    expect(DEFAULT_PARTS.every((x) => ALL_PARTS.includes(x))).toBe(true);
+    expect([emptyParts(full), emptyParts(base())]).toEqual([[], ['casing', 'fluids']]);
+  });
+  it('keeps every value inside its column, however long', () => {
+    const d = base(); d.facts = { ...d.facts, well: 'W'.repeat(80), rig: 'RIG NAME THAT GOES ON AND ON '.repeat(3) }; d.tools = [{ ...d.tools[0], name: 'M'.repeat(80) }];
+    const s = new TextDecoder('latin1').decode(runPdf({ name: 'T', data: d, answer: predict(d), special, saved: '', by: '', parts: ['special', 'operation', 'wire', 'friction', 'string'] }));
+    const rowsAt = new Map<string, [number, number][]>();
+    s.split('\nstream\n').slice(1).forEach((page, pi) => { for (const m of page.matchAll(/\/(F[12]) (\S+) Tf (\S+) (\S+) Td \((.*)\) Tj/g)) { const t = m[5].replace(/\\\d{3}/g, 'n').replace(/\\(.)/g, '$1'), k = `${pi}:${m[4]}`; rowsAt.set(k, [...(rowsAt.get(k) ?? []), [Number(m[3]), Number(m[3]) + textWidth(t, Number(m[2]), m[1] === 'F2')]]); } });
+    for (const r of rowsAt.values()) { r.sort((a, b) => a[0] - b[0]); for (let i = 1; i < r.length; i++) expect(r[i - 1][1]).toBeLessThan(r[i][0]); }
+    expect(rowsAt.size).toBeGreaterThan(20);
+  });
+  it('repeats the headings of a long table on each page', () => {
+    const long = base(); long.well.survey = Array.from({ length: 200 }, (_, i) => ({ md_ft: i * 50, inc_deg: 0, azi_deg: 0 }));
+    const s = new TextDecoder('latin1').decode(runPdf({ name: 'T', data: long, answer: predict(long), special: null, saved: '', by: '', parts: ['survey'] }));
+    expect(s.split('(Azimuth)').length - 1).toBe(s.split('/Type /Page ').length - 1);
+  });
+});
+
 it('makes the PDF', () => {
   const d = base(), bytes = runPdf({ name: 'Test', data: d, answer: predict(d), special: null, saved: 'now', by: 'Me' }), s = new TextDecoder('latin1').decode(bytes);
   expect(s.startsWith('%PDF')).toBe(true);

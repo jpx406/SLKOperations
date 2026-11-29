@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { riyadhStamp } from '../../shared/dates';
 import type { Part } from '../../shared/diagram';
 import { cleanRun, emptyWell, isBraided, parseWireSize, predict, runSpecial, wireDefaults, workingLimitLb, type RunAnswer, type RunData, type RunSpecial, type RunTool, type WellData } from '../../shared/runPredictor/runData';
-import { NOT_VALIDATED, runPdf } from '../../shared/runPredictor/runPdf';
+import { ALL_PARTS, DEFAULT_PARTS, NOT_VALIDATED, REPORT_PARTS, SUMMARY_PARTS, emptyParts, readParts, runPdf, type ReportPart } from '../../shared/runPredictor/runPdf';
 import { readRpr, writeRpr, type RprRecord } from '../../shared/runPredictor/rpr';
 import { kgToLb, mToFt } from '../../shared/runPredictor/units';
 import { ApiError, api, saveFile } from '../api';
@@ -113,7 +113,7 @@ const TABS: [Tab, string][] = [['tension', 'Tension'], ['head', 'Cable head'], [
 
 function Editor({ run }: { run: RunReply }) {
   const qc = useQueryClient();
-  const [d, setD] = useState(run.data), [name, setName] = useState(run.name), [tab, setTab] = useState<Tab>('tension'), [open, setOpen] = useState<'' | 'well' | 'job'>('');
+  const [d, setD] = useState(run.data), [name, setName] = useState(run.name), [tab, setTab] = useState<Tab>('tension'), [open, setOpen] = useState<'' | 'well' | 'job' | 'report'>('');
   const [metric, setMetric] = useState(false), [ref, setRef] = useState<{ name: string; rows: RprRecord[] } | null>(null), [special, setSpecial] = useState<{ for: RunData; s: RunSpecial } | null>(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const canEdit = run.canEdit, set = (p: Partial<RunData>) => { setMsg(null); setD((x) => ({ ...x, ...p })); };
   const shown = useDeferredValue(d);
@@ -131,7 +131,11 @@ function Editor({ run }: { run: RunReply }) {
     setMsg(null);
     try { await api(`/run-predictor/${run.id}/exported`, { method: 'POST' }); saveFile(fileName('rpr'), writeRpr(a.result!), 'application/octet-stream'); } catch (e) { setMsg({ ok: false, t: (e as Error).message }); }
   };
-  const makePdf = () => saveFile(fileName('pdf'), runPdf({ name, data: d, answer: a, special: sp, saved: riyadhStamp(run.updated_at), by: d.facts.prepared_by }) as BlobPart, 'application/pdf');
+  const makePdf = (parts: ReportPart[]) => {
+    const s = parts.includes('special') ? sp ?? runSpecial(d, a.result!) : null;
+    if (s && !sp) setSpecial({ for: d, s });
+    saveFile(fileName('pdf'), runPdf({ name, data: d, answer: a, special: s, saved: riyadhStamp(run.updated_at), by: d.facts.prepared_by, parts }) as BlobPart, 'application/pdf');
+  };
   const doSpecial = () => { setBusy(true); setTimeout(() => { try { setSpecial({ for: d, s: runSpecial(d, a.result!) }); } finally { setBusy(false); } }, 30); };
   const stop = a.warnings.some((w) => w.level === 'danger');
   const why = !a.result ? 'Fill in what is missing first' : dirty ? 'Save first' : undefined;
@@ -146,7 +150,7 @@ function Editor({ run }: { run: RunReply }) {
         {dirty ? <span className="text-xs text-warning">Not saved</span> : <span className="text-xs text-text-subtle">Saved {riyadhStamp(run.updated_at)}</span>}
         <div role="group" aria-label="Units of the answer" className="flex rounded-md border border-border-strong p-0.5">{([false, true] as const).map((m) => <button type="button" key={String(m)} aria-pressed={metric === m} onClick={() => setMetric(m)} className={cx('h-7 rounded px-2.5 text-xs font-semibold', metric === m ? 'bg-surface-3 text-text' : 'text-text-muted')}>{m ? 'm, kgf' : 'ft, lb'}</button>)}</div>
         {run.job_id && canEdit && <Button size="sm" variant="ghost" loading={reload.isPending} onClick={() => reload.mutate()}><RefreshCw aria-hidden className="size-3.5" />From the job</Button>}
-        <Button size="sm" disabled={!!why} title={why} onClick={makePdf}><FileDown aria-hidden className="size-3.5" />PDF</Button>
+        <Button size="sm" disabled={!!why} title={why} onClick={() => setOpen('report')}><FileDown aria-hidden className="size-3.5" />Report</Button>
         {canEdit && <Button size="sm" disabled={!!why} title={why} onClick={() => void makeRpr()}><FileDown aria-hidden className="size-3.5" />.rpr</Button>}
         {canEdit && <Button size="sm" variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => { setMsg(null); save.mutate(); }}>Save</Button>}
       </div>
@@ -215,10 +219,39 @@ function Editor({ run }: { run: RunReply }) {
       {open === 'well' && <Dialog title={`Well of this prediction${d.facts.well ? `: ${d.facts.well}` : ''}`} onClose={() => setOpen('')} size="xl">
         <p className="mb-3 text-xs text-text-muted">This is the prediction’s own copy. Changing it here does not change Well Data.</p>
         <WellForm well={d.well} canEdit={canEdit} onChange={(well: WellData) => set({ well, well_source: well.survey === d.well.survey ? d.well_source : '', well_id: well.survey === d.well.survey ? d.well_id : null })} /></Dialog>}
+      {open === 'report' && <ReportDialog empty={emptyParts(d)} onClose={() => setOpen('')} onMake={(parts) => { makePdf(parts); setOpen(''); }} />}
       {open === 'job' && <Dialog title="Details" onClose={() => setOpen('')}><div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {([['drss_no', 'DRSS'], ['ticket_no', 'Ticket'], ['client', 'Client'], ['well', 'Well'], ['field', 'Field'], ['rig', 'Rig'], ['unit_number', 'Unit'], ['date', 'Date'], ['prepared_by', 'Prepared by'], ['comments', 'Comments']] as const).map(([key, l]) => <Field key={key} id={`fa-${key}`} label={l}><input id={`fa-${key}`} type={key === 'date' ? 'date' : 'text'} className={inputClass} disabled={!canEdit} value={d.facts[key]} onChange={(e) => set({ facts: { ...d.facts, [key]: e.target.value } })} /></Field>)}
       </div></Dialog>}
     </section>
+  );
+}
+
+/** What goes in the PDF. The choice is remembered on this device. */
+const PARTS_KEY = 'slk-run-report-parts';
+function ReportDialog({ empty, onClose, onMake }: { empty: ReportPart[]; onClose: () => void; onMake: (parts: ReportPart[]) => void }) {
+  const [on, setOn] = useState<ReportPart[]>(() => { try { return readParts(JSON.parse(localStorage.getItem(PARTS_KEY) ?? 'null')) ?? DEFAULT_PARTS; } catch { return DEFAULT_PARTS; } });
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const pick = (k: ReportPart, yes: boolean) => setOn(ALL_PARTS.filter((x) => (x === k ? yes : on.includes(x))));
+  const make = () => {
+    setBusy(true); setError('');
+    try { localStorage.setItem(PARTS_KEY, JSON.stringify(on)); } catch { /* private window: not remembered */ }
+    setTimeout(() => { try { onMake(on); } catch (e) { setError(`The report could not be made: ${(e as Error).message}`); setBusy(false); } }, 30);
+  };
+  return (
+    <Dialog title="What goes in the report" onClose={onClose} size="lg">
+      <div className="space-y-4">
+        {error && <Banner tone="danger">{error}</Banner>}
+        <div className="flex flex-wrap gap-2">{([['Summary', SUMMARY_PARTS], ['Standard', DEFAULT_PARTS], ['Everything', ALL_PARTS], ['None', []]] as [string, ReportPart[]][]).map(([l, v]) => <Button key={l} size="sm" variant="ghost" type="button" aria-pressed={v.length === on.length && v.every((x) => on.includes(x))} onClick={() => setOn([...v])}>{l}</Button>)}</div>
+        <p className="rounded-md border border-border bg-surface-2 p-3 text-xs text-text-muted"><b className="text-text">Always in the report:</b> the job details, the answer, the warnings, what was assumed and the planning aid notice.</p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {[...new Set(REPORT_PARTS.map((p) => p.group))].map((g) => <fieldset key={g}><legend className="label-caps mb-1.5 text-text-muted">{g}</legend>
+            {REPORT_PARTS.filter((p) => p.group === g).map((p) => <label key={p.key} className="flex min-h-8 items-center gap-2 text-sm"><input type="checkbox" className="size-4" checked={on.includes(p.key)} onChange={(e) => pick(p.key, e.target.checked)} />{p.label}{empty.includes(p.key) && <span className="text-xs text-text-subtle">none on this prediction</span>}</label>)}
+          </fieldset>)}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2"><span className="mr-auto text-xs text-text-subtle">{on.length} of {ALL_PARTS.length} chosen</span><Button variant="ghost" type="button" onClick={onClose}>Cancel</Button><Button variant="primary" type="button" loading={busy} onClick={make}><FileDown aria-hidden className="size-4" />Make the PDF</Button></div>
+      </div>
+    </Dialog>
   );
 }
 
