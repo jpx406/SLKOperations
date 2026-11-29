@@ -20,6 +20,7 @@ import { Collapsible, type Completeness } from '../components/Collapsible';
 import { JobLogBanner, WinchBanner } from './JobSubPages';
 import { BonusDistribution } from './Bonus';
 import { PreJobNotePanel } from './PreJobNotes';
+import { JobWellSurvey } from './WellData';
 import { CrewPanel, DetailsSection, PrepChecks, SectionTitle, WirePanel, serviceFlags } from '../components/jobParts';
 import { DiagramsCard } from './Diagrams';
 import { ClientProcedures } from './Knowledge';
@@ -433,6 +434,8 @@ export function JobEditor() {
               <div className="md:col-span-2 xl:col-span-3">{area('completion_details', 'Completion details', 'Tubing, nipples and restrictions top to bottom')}</div>
             </div>
             </Collapsible>
+
+            <JobWellSurvey jobId={job.id} well={job.well} />
 
             <SectionTitle aside="From WIREGUARD">Wire and drum</SectionTitle>
             <WirePanel job={job} canEdit={editable('drum_no') && editable('wire_serial_number')}

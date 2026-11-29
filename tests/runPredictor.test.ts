@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import { cleanRun, cleanSurvey, cleanWell, emptyRun, isBraided, missingInputs, parseSurvey, parseWireSize, predict, runFromJob, runSpecial, surveyColumns, toEngine, wireDefaults, type JobForRun, type RunData } from '../src/shared/runPredictor/runData';
+import { runPdf } from '../src/shared/runPredictor/runPdf';
+
+/** A vertical 10,000 ft gas well, 0.125 in wire, 150 lb string, no pressure: everything can be worked out by hand. */
+const base = (over: Partial<RunData> = {}): RunData => ({
+  ...emptyRun(),
+  well: { depth_ref: 'bottom', survey: [{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: 10000, inc_deg: 0, azi_deg: 0 }], geometry: [], fluids: [] },
+  wire: { serial: 'W1', grade: 'GD31Mo', dia_in: 0.125, mbl_lb: 2700, limit_pct: 50, weight_lb_kft: 41.8, stretch_ft_kft_klb: 2.8, braided: false },
+  tools: [{ name: 'Stem', length_ft: 10, od_in: 1.5, weight_lb: 150, rollers_pct: 0 }],
+  op: { ...emptyRun().op, siwhp_psi: 0, sbf_rih_lb: 0, sbf_pooh_lb: 0 }, ...over,
+});
+
+describe('the answer', () => {
+  it('in a vertical gas well is the string plus the wire, in the app’s units', () => {
+    const k = predict(base()).kpis!;
+    expect(k.td_pooh_lb).toBeCloseTo(150 + 418, 0);
+    expect(k.td_rih_lb).toBeCloseTo(150 + 418, 0);
+    expect(k.limit_lb).toBe(1350);
+    expect(k.max_pooh_pct).toBeCloseTo((568 / 1350) * 100, 0);
+    expect(predict(base()).warnings).toEqual([]);
+  });
+  it('takes the pressure on the wire area and the stuffing box off running in, the stuffing box on pulling out', () => {
+    const k = predict(base({ op: { ...base().op, siwhp_psi: 2000, sbf_rih_lb: 40, sbf_pooh_lb: 50 } })).kpis!;
+    const p = 2000 * Math.PI * 0.125 ** 2 / 4;
+    expect(k.td_rih_lb).toBeCloseTo(568 - p - 40, 0);
+    expect(k.td_pooh_lb).toBeCloseTo(568 - p + 50, 0);
+    expect(k.surface_need_lb).toBeCloseTo(p + 40, 0);
+  });
+  it('says stop when the string cannot go in against the pressure (the package did not)', () => {
+    const a = predict(base({ tools: [{ name: 'Stem', length_ft: 5, od_in: 1.5, weight_lb: 30, rollers_pct: 0 }], op: { ...base().op, siwhp_psi: 5000, sbf_rih_lb: 44 } }));
+    expect(a.kpis!.min_rih_lb).toBeLessThan(0);
+    expect(a.warnings.some((w) => w.level === 'danger' && /Add stem weight/.test(w.text))).toBe(true);
+    const sp = runSpecial(base({ op: { ...base().op, siwhp_psi: 5000, sbf_rih_lb: 44 } }), predict(base({ op: { ...base().op, siwhp_psi: 5000, sbf_rih_lb: 44 } })).result!);
+    expect(sp.min_string_lb).toBeGreaterThan(100);
+  });
+  it('lightens the string and the wire in brine', () => {
+    const w = base(); w.well.fluids = [{ top_ft: 0, bottom_ft: 10000, name: 'Brine', density_pcf: 70 }];
+    const f = 1 - 1121.3 / 7850;
+    expect(predict(w).kpis!.td_pooh_lb).toBeCloseTo(568 * f, -1);
+  });
+  it('warns over the working limit, near it, and when a tool does not pass', () => {
+    expect(predict(base({ wire: { ...base().wire, mbl_lb: 1000 } })).warnings[0]).toMatchObject({ level: 'danger' });
+    expect(predict(base({ wire: { ...base().wire, mbl_lb: 1300 } })).warnings[0]).toMatchObject({ level: 'warning' });
+    const g = base(); g.well.geometry = [{ top_ft: 5000, length_ft: 10, desc: 'Nipple', id_in: 1.4 }];
+    expect(predict(g).warnings.map((w) => w.text).join()).toMatch(/does not pass Nipple/);
+    g.op.max_depth_ft = 4000;   // it never gets there
+    expect(predict(g).warnings).toEqual([]);
+  });
+  it('carries the last direction on below the survey, and says so', () => {
+    const a = predict(base({ op: { ...base().op, max_depth_ft: 12000 } }));
+    expect(a.kpis!.max_depth_ft).toBe(12000);
+    expect(a.notes.join()).toMatch(/survey ends at 10,000 ft/);
+  });
+});
+
+describe('what stops a prediction', () => {
+  it('never counts a missing weight as zero', () => {
+    const d = base({ tools: [{ name: 'Jar', length_ft: 5, od_in: 1.5, weight_lb: null, rollers_pct: 0 }] });
+    expect(missingInputs(d).join()).toMatch(/weight of Jar/);
+    expect(predict(d).result).toBeNull();
+  });
+  it('asks for the weight of braided line rather than taking solid steel', () => {
+    const d = base({ wire: { ...base().wire, dia_in: 0.21875, braided: true, weight_lb_kft: null, stretch_ft_kft_klb: null } });
+    expect(wireDefaults(d.wire).weight_lb_kft).toBeNull();
+    expect(missingInputs(d)).toHaveLength(2);
+    expect(['7/32', '3/16', '0.219'].map(isBraided)).toEqual([true, true, true]);
+    expect(['0.108', '0.125', '0.160'].map(isBraided)).toEqual([false, false, false]);
+  });
+  it('asks for the pressure, the wire and the survey', () => {
+    expect(missingInputs(emptyRun()).join()).toMatch(/survey.*size.*MBL.*string.*SIWHP/);
+  });
+  it('reads wire sizes', () => {
+    expect([parseWireSize('0.125'), parseWireSize('3/16'), parseWireSize('0.108"'), parseWireSize(' 0.140 in'), parseWireSize('x'), parseWireSize(null)]).toEqual([0.125, 0.1875, 0.108, 0.14, null, null]);
+    expect(wireDefaults(base().wire).weight_lb_kft).toBeCloseTo(41.8, 0);
+  });
+});
+
+describe('surveys', () => {
+  it('reads CSV with other columns, metres and a units row', () => {
+    const r = parseSurvey('Well X survey\nStation,MD,TVD,Incl,Azimuth\n,m,m,deg,deg\n1,0,0,0,0\n2,304.8,304,10,350\n', 'm');
+    expect(r).toMatchObject({ columns: 'MD, Incl, Azimuth', unitHint: 'm' });
+    expect((r as { survey: unknown[] }).survey).toEqual([{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: 1000, inc_deg: 10, azi_deg: 350 }]);
+  });
+  it('reads pasted numbers and LAS, leaving out null values', () => {
+    expect((parseSurvey('0 0 0\n1000 5 20\n2000 6 -10', 'ft') as { survey: { azi_deg: number }[] }).survey[2].azi_deg).toBe(350);
+    const las = '~Version\nVERS. 2.0:\n~Curve\nDEPT.FT : depth\nGR.API : gamma\nDEVI.DEG : inc\nHAZI.DEG : azi\n~A DEPT GR DEVI HAZI\n100 40 1 10\n200 41 -999.25 -999.25\n300 42 2 12\n';
+    const r = parseSurvey(las, 'ft');
+    expect(r).toMatchObject({ columns: 'DEPT, DEVI, HAZI', unitHint: 'ft' });
+    expect((r as { survey: { md_ft: number }[] }).survey.map((x) => x.md_ft)).toEqual([0, 100, 300]);
+  });
+  it('refuses what is not a survey', () => {
+    expect(parseSurvey('hello', 'ft')).toHaveProperty('error');
+    expect(cleanSurvey([{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: 100, inc_deg: 200, azi_deg: 0 }])).toHaveProperty('error');
+    expect(cleanSurvey([{ md_ft: 100, inc_deg: 1, azi_deg: 0 }, { md_ft: 100, inc_deg: 2, azi_deg: 0 }])).toHaveProperty('error');
+    expect(cleanWell({ survey: [], fluids: [{ top_ft: 0, bottom_ft: 100, density_pcf: 60 }, { top_ft: 50, bottom_ft: 200, density_pcf: 60 }] })).toHaveProperty('error');
+  });
+  it('works out TVD by minimum curvature', () => {
+    const c = surveyColumns([{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: 1000, inc_deg: 90, azi_deg: 0 }]);
+    expect(c.tvd[1]).toBeCloseTo(1000 * 2 / Math.PI, 0);
+    expect(c.dls[1]).toBeCloseTo(9, 5);
+  });
+});
+
+describe('from a job', () => {
+  const job: JobForRun = { id: 'j', drss_no: 'D-1', ticket_no: 'T', well: 'W', field: 'F', rig: 'R', unit_number: 'U', start_date: '2026-11-29', client: 'C', siwhp_psi: 500, target_depth_ft: 9000, max_inclination_deg: 30, max_deviation_depth_ft: 6000, min_restriction_in: 2.1, min_restriction_depth_ft: 8000, fluid_type: 'Brine', fluid_weight_pcf: 68 };
+  const o = { saved: null, wire: { serial: 'S', grade: 'G', size: '0.125', mbl_lb: 2700 }, tools: base().tools, run_no: 2, prepared_by: 'Me' };
+  it('takes the wire, pressure, depth, string, fluid and restriction, and says the path is rough without a survey', () => {
+    const d = runFromJob(job, o);
+    expect(d).toMatchObject({ job_id: 'j', run_no: 2, wire: { dia_in: 0.125, mbl_lb: 2700, limit_pct: 50 }, op: { siwhp_psi: 500, max_depth_ft: 9000 } });
+    expect(d.well.geometry[0]).toMatchObject({ id_in: 2.1, top_ft: 8000 });
+    expect(predict(d).notes.join()).toMatch(/rough path/);
+  });
+  it('uses the well’s own survey when there is one, as a copy', () => {
+    const saved = { id: 'w', well: base().well }, d = runFromJob(job, { ...o, saved });
+    expect(d).toMatchObject({ well_id: 'w', well_source: '' });
+    d.well.survey[1].inc_deg = 50;
+    expect(saved.well.survey[1].inc_deg).toBe(0);
+    expect(d.well.fluids[0].density_pcf).toBe(68);
+  });
+  it('gives no invented depth', () => { expect(missingInputs(runFromJob({ ...job, target_depth_ft: null }, o)).join()).toMatch(/survey/); });
+});
+
+it('reads saved data back as it was, and cuts what is out of range', () => {
+  const r = cleanRun(JSON.parse(JSON.stringify(base())));
+  expect((r as { data: RunData }).data).toEqual(base());
+  expect((cleanRun({ ...base(), wire: { ...base().wire, limit_pct: 400 } }) as { data: RunData }).data.wire.limit_pct).toBe(90);
+  expect(toEngine(base()).wire.maxTension).toBeCloseTo(1350 * 0.45359237, 3);
+});
+it('makes the PDF', () => {
+  const d = base(), bytes = runPdf({ name: 'Test', data: d, answer: predict(d), special: null, saved: 'now', by: 'Me' }), s = new TextDecoder('latin1').decode(bytes);
+  expect(s.startsWith('%PDF')).toBe(true);
+  expect(s).toContain('Planning aid');
+  expect(s).not.toMatch(/NaN|undefined/);
+});

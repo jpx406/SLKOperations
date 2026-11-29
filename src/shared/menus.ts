@@ -36,6 +36,9 @@ export const NAV: Group[] = [
       { key: 'utilities', label: 'Rig Up Diagram', path: '/utilities/rig-up', screen: 'U1', milestone: '6' },
       { key: 'utilities', label: 'Tool String Diagram', path: '/utilities/tool-string', screen: 'U2', milestone: '6' },
       { key: 'utilities', label: 'Winch Report', path: '/utilities/winch', screen: 'U3', milestone: '6' },
+      // 6z.78: wire tension before a run, and the wells' surveys it needs
+      { key: 'utilities', label: 'Run Predictor', path: '/utilities/run-predictor', screen: 'U5', milestone: '6' },
+      { key: 'utilities', label: 'Well Data', path: '/utilities/wells', screen: 'U6', milestone: '6' },
       // 6z.57: lessons learnt and best practices written on the company template, published to the Knowledge Hub
       { key: 'utilities', label: 'Lessons & Best Practices', path: '/utilities/lessons', screen: 'U4', milestone: '6' },
     ],
@@ -87,7 +90,7 @@ export const MENU_LABELS: Record<string, string> = {
   // the first page with a key names it (Statistics, not the Wire KPIs page that shares its key)
   ...Object.fromEntries(NAV.flatMap((g) => g.pages.map((p) => [p.key, p.key === 'bonus' ? 'Bonus' : p.label])).reverse()),
   audit: 'Audit trail',
-  utilities: 'Utilities (rig up, tool string and winch report without a job)',
+  utilities: 'Utilities (rig up, tool string and winch report without a job, run predictor, well data)',
   // out of the menu (6z.44), still rights: the pages open by address and Explosive is used on the job
   inventory_explosive: 'Explosive inventory',
   inventory_mcr: 'MCR inventory',

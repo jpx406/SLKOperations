@@ -1,0 +1,349 @@
+// A run prediction as the app keeps it (6z.78): units of the app (ft, lb, in, pcf, psi), turned into the engine's metric
+// input here, with the checks around it. A prediction keeps its own copy of the well, wire and string, so a later change
+// to any of them does not change what was predicted.
+import { calculate, defaultOperationInputs, specialCalc } from './engine';
+import type { RunPredictorInput, RunPredictorResult, SpecialCalc } from './types';
+import { FT, LB, ftToM, kgToLb, kgKmToLbKft, lbKftToKgKm, lbToKg, mToFt, pcfToKgm3, steelWireDefaults, stretchImpToSi, stretchSiToImp, whpForceKgf } from './units';
+
+export const ENGINE_VERSION = '0.9.1';
+export const DEFAULT_LIMIT_PCT = 50;
+
+export interface SurveyRow { md_ft: number; inc_deg: number; azi_deg: number }
+export interface GeometryRow { top_ft: number; length_ft: number; desc: string; id_in: number | null }
+export interface FluidRow { top_ft: number; bottom_ft: number; name: string; density_pcf: number }
+export interface WellData { depth_ref: 'top' | 'bottom'; survey: SurveyRow[]; geometry: GeometryRow[]; fluids: FluidRow[] }
+export interface RunTool { name: string; length_ft: number | null; od_in: number | null; weight_lb: number | null; rollers_pct: number }
+export interface RunWire {
+  serial: string; grade: string; dia_in: number | null; mbl_lb: number | null; limit_pct: number;
+  /** null: worked out for solid steel wire (never for braided line, where it has to be typed). */
+  weight_lb_kft: number | null; stretch_ft_kft_klb: number | null; braided: boolean;
+}
+export interface RunFacts { drss_no: string; ticket_no: string; client: string; well: string; field: string; rig: string; unit_number: string; date: string; prepared_by: string; comments: string }
+export interface RunOp {
+  siwhp_psi: number | null; sbf_rih_lb: number; sbf_pooh_lb: number; max_depth_ft: number | null;
+  wp_low_lb: number | null; wp_high_lb: number | null; mu_band_pct: number; rho_band_pct: number; tool_margin_lb: number;
+}
+export interface RunFriction { wire: number; tools: number; factor: number }
+export interface RunData {
+  facts: RunFacts; job_id: string | null; run_no: number | null; well_id: string | null; well_source: string;
+  well: WellData; wire: RunWire; tools: RunTool[]; op: RunOp; friction: RunFriction;
+}
+
+export const EMPTY_FACTS: RunFacts = { drss_no: '', ticket_no: '', client: '', well: '', field: '', rig: '', unit_number: '', date: '', prepared_by: '', comments: '' };
+export const emptyWell = (): WellData => ({ depth_ref: 'bottom', survey: [], geometry: [], fluids: [] });
+export const emptyRun = (): RunData => ({
+  facts: { ...EMPTY_FACTS }, job_id: null, run_no: null, well_id: null, well_source: '', well: emptyWell(),
+  wire: { serial: '', grade: '', dia_in: null, mbl_lb: null, limit_pct: DEFAULT_LIMIT_PCT, weight_lb_kft: null, stretch_ft_kft_klb: null, braided: false },
+  tools: [], op: { siwhp_psi: null, sbf_rih_lb: 44, sbf_pooh_lb: 44, max_depth_ft: null, wp_low_lb: null, wp_high_lb: null, mu_band_pct: 10, rho_band_pct: 5, tool_margin_lb: 44 },
+  friction: { wire: 0.2, tools: 0.2, factor: 1 },
+});
+
+/* ------------------------------------------------------------------ reading saved or uploaded data */
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown, n = 120) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+const num = (v: unknown): number | null => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const between = (v: unknown, lo: number, hi: number): number | null => { const n = num(v); return n === null ? null : Math.min(hi, Math.max(lo, n)); };
+const or = (v: number | null, d: number) => (v === null ? d : v);
+const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
+
+export const MAX_STATIONS = 2000;
+/** Puts a survey in order: by depth, one row a depth, from 0. Returns what is wrong with it, if anything. */
+export function cleanSurvey(v: unknown): { survey: SurveyRow[] } | { error: string } {
+  const rows = arr(v);
+  if (rows.length > MAX_STATIONS) return { error: `A survey has at most ${MAX_STATIONS.toLocaleString('en-US')} stations` };
+  const out: SurveyRow[] = [];
+  for (const [i, r0] of rows.entries()) {
+    const r = obj(r0), md = num(r.md_ft), inc = num(r.inc_deg), azi = num(r.azi_deg);
+    if (md === null || inc === null || azi === null) return { error: `Station ${i + 1}: depth, inclination and azimuth are needed` };
+    if (md < 0 || md > 60000) return { error: `Station ${i + 1}: the depth is 0 to 60,000 ft` };
+    if (inc < 0 || inc > 180) return { error: `Station ${i + 1}: the inclination is 0 to 180°` };
+    if (azi < -360 || azi > 360) return { error: `Station ${i + 1}: the azimuth is 0 to 360°` };
+    out.push({ md_ft: round(md, 3), inc_deg: round(inc, 3), azi_deg: round((azi + 360) % 360, 3) });
+  }
+  out.sort((a, b) => a.md_ft - b.md_ft);
+  for (let i = 1; i < out.length; i++) if (out[i].md_ft === out[i - 1].md_ft) {
+    if (out[i].inc_deg !== out[i - 1].inc_deg || out[i].azi_deg !== out[i - 1].azi_deg) return { error: `Two different stations at ${out[i].md_ft} ft` };
+    out.splice(i--, 1);
+  }
+  if (out.length && out[0].md_ft > 0) out.unshift({ md_ft: 0, inc_deg: 0, azi_deg: 0 });
+  return { survey: out };
+}
+export function cleanWell(v: unknown): { well: WellData } | { error: string } {
+  const o = obj(v), s = cleanSurvey(o.survey);
+  if ('error' in s) return s;
+  const geometry: GeometryRow[] = [];
+  for (const g0 of arr(o.geometry).slice(0, 60)) {
+    const g = obj(g0), top = num(g.top_ft), len = num(g.length_ft), id = num(g.id_in);
+    if (top === null && len === null && !str(g.desc)) continue;
+    if (top === null || top < 0 || len === null || len <= 0) return { error: 'Casing and tubing: each row needs its top and its length' };
+    if (id !== null && (id <= 0 || id > 60)) return { error: 'Casing and tubing: the ID is in inches' };
+    geometry.push({ top_ft: round(top), length_ft: round(len), desc: str(g.desc, 60), id_in: id });
+  }
+  const fluids: FluidRow[] = [];
+  for (const f0 of arr(o.fluids).slice(0, 20)) {
+    const f = obj(f0), top = num(f.top_ft), bot = num(f.bottom_ft), d = num(f.density_pcf);
+    if (top === null && bot === null && !str(f.name)) continue;
+    if (top === null || top < 0 || bot === null || bot <= top) return { error: 'Fluids: each row needs its top and a deeper bottom' };
+    if (d === null || d < 0 || d > 200) return { error: 'Fluids: the density is 0 (gas) to 200 pcf' };
+    fluids.push({ top_ft: round(top), bottom_ft: round(bot), name: str(f.name, 60), density_pcf: round(d, 3) });
+  }
+  fluids.sort((a, b) => a.top_ft - b.top_ft);
+  for (let i = 1; i < fluids.length; i++) if (fluids[i].top_ft < fluids[i - 1].bottom_ft) return { error: 'Fluids: the rows overlap' };
+  return { well: { depth_ref: o.depth_ref === 'top' ? 'top' : 'bottom', survey: s.survey, geometry, fluids } };
+}
+export function cleanRun(v: unknown): { data: RunData } | { error: string } {
+  const o = obj(v), w = cleanWell(o.well);
+  if ('error' in w) return w;
+  const f = obj(o.facts), wire = obj(o.wire), op = obj(o.op), fr = obj(o.friction);
+  if (arr(o.tools).length > 40) return { error: 'A string has at most 40 parts' };
+  const facts = { ...EMPTY_FACTS };
+  for (const k of Object.keys(facts) as (keyof RunFacts)[]) facts[k] = str(f[k], k === 'comments' ? 500 : 120);
+  const D = emptyRun();
+  return { data: {
+    facts, job_id: str(o.job_id, 60) || null, run_no: between(o.run_no, 1, 99), well_id: str(o.well_id, 60) || null, well_source: str(o.well_source, 200), well: w.well,
+    wire: { serial: str(wire.serial, 80), grade: str(wire.grade, 80), dia_in: between(wire.dia_in, 0.02, 1), mbl_lb: between(wire.mbl_lb, 1, 100000), limit_pct: or(between(wire.limit_pct, 10, 90), DEFAULT_LIMIT_PCT),
+      weight_lb_kft: between(wire.weight_lb_kft, 1, 2000), stretch_ft_kft_klb: between(wire.stretch_ft_kft_klb, 0.01, 100), braided: wire.braided === true },
+    tools: arr(o.tools).map((t0) => { const t = obj(t0); return { name: str(t.name, 80), length_ft: between(t.length_ft, 0, 200), od_in: between(t.od_in, 0, 20), weight_lb: between(t.weight_lb, 0, 5000), rollers_pct: or(between(t.rollers_pct, 0, 100), 0) }; }),
+    op: { siwhp_psi: between(op.siwhp_psi, 0, 30000), sbf_rih_lb: or(between(op.sbf_rih_lb, 0, 2000), D.op.sbf_rih_lb), sbf_pooh_lb: or(between(op.sbf_pooh_lb, 0, 2000), D.op.sbf_pooh_lb),
+      max_depth_ft: between(op.max_depth_ft, 1, 60000), wp_low_lb: between(op.wp_low_lb, 0, 20000), wp_high_lb: between(op.wp_high_lb, 0, 20000),
+      mu_band_pct: or(between(op.mu_band_pct, 0, 50), 10), rho_band_pct: or(between(op.rho_band_pct, 0, 50), 5), tool_margin_lb: or(between(op.tool_margin_lb, 0, 2000), D.op.tool_margin_lb) },
+    friction: { wire: or(between(fr.wire, 0, 1), 0.2), tools: or(between(fr.tools, 0, 1), 0.2), factor: or(between(fr.factor, 0.1, 5), 1) },
+  } };
+}
+
+/* ------------------------------------------------------------------ the survey */
+const R = Math.PI / 180;
+/** TVD (minimum curvature) and dogleg (per 100 ft) at each station. */
+export function surveyColumns(s: SurveyRow[]): { tvd: number[]; dls: number[]; north: number[]; east: number[] } {
+  const tvd: number[] = [], dls: number[] = [], north: number[] = [], east: number[] = [];
+  s.forEach((b, i) => {
+    if (!i) { tvd.push(b.md_ft); dls.push(0); north.push(0); east.push(0); return; }
+    const a = s[i - 1], dm = b.md_ft - a.md_ft, i1 = a.inc_deg * R, i2 = b.inc_deg * R, a1 = a.azi_deg * R, a2 = b.azi_deg * R;
+    const dl = Math.acos(Math.max(-1, Math.min(1, Math.cos(i2 - i1) - Math.sin(i1) * Math.sin(i2) * (1 - Math.cos(a2 - a1)))));
+    const rf = dl < 1e-6 ? 1 : (2 / dl) * Math.tan(dl / 2);
+    tvd.push(tvd[i - 1] + (dm / 2) * (Math.cos(i1) + Math.cos(i2)) * rf);
+    north.push(north[i - 1] + (dm / 2) * (Math.sin(i1) * Math.cos(a1) + Math.sin(i2) * Math.cos(a2)) * rf);
+    east.push(east[i - 1] + (dm / 2) * (Math.sin(i1) * Math.sin(a1) + Math.sin(i2) * Math.sin(a2)) * rf);
+    dls.push(dm > 0 ? (dl / R) * (100 / dm) : 0);
+  });
+  return { tvd, dls, north, east };
+}
+export function surveyTotals(s: SurveyRow[]): { td_ft: number | null; max_inc: number | null; max_dls: number | null; max_dls_ft: number | null; tvd_ft: number | null } {
+  if (!s.length) return { td_ft: null, max_inc: null, max_dls: null, max_dls_ft: null, tvd_ft: null };
+  const c = surveyColumns(s), k = c.dls.indexOf(Math.max(...c.dls));
+  return { td_ft: s[s.length - 1].md_ft, max_inc: Math.max(...s.map((r) => r.inc_deg)), max_dls: round(c.dls[k]), max_dls_ft: s[k].md_ft, tvd_ft: round(c.tvd[c.tvd.length - 1], 1) };
+}
+/** A dogleg above this is more often a typing mistake than a well. */
+export const DLS_CHECK = 15;
+
+/* ------------------------------------------------------------------ the wire */
+export function parseWireSize(size: string | null | undefined): number | null {
+  const s = String(size ?? '').trim().replace(/\s*(in|")\.?$/i, '');
+  const m = /^(\d+)\s*\/\s*(\d+)$/.exec(s);
+  const v = m ? Number(m[1]) / Number(m[2]) : Number(s);
+  return Number.isFinite(v) && v > 0 && v < 2 ? round(v, 4) : null;
+}
+/** Braided line comes in fractions (3/16, 7/32, 1/4); slickline in decimals up to 0.160. */
+export const isBraided = (size: string | null | undefined) => /\//.test(String(size ?? '')) || (parseWireSize(size) ?? 0) > 0.165;
+export function wireDefaults(w: RunWire): { weight_lb_kft: number | null; stretch_ft_kft_klb: number | null } {
+  if (!w.dia_in || w.braided) return { weight_lb_kft: null, stretch_ft_kft_klb: null };
+  const d = steelWireDefaults(w.dia_in);
+  return { weight_lb_kft: round(kgKmToLbKft(d.wAir), 1), stretch_ft_kft_klb: round(stretchSiToImp(d.stretch), 2) };
+}
+export const workingLimitLb = (w: RunWire) => (w.mbl_lb ? (w.mbl_lb * w.limit_pct) / 100 : null);
+
+/* ------------------------------------------------------------------ the engine's input */
+/** What stops a prediction: without these the numbers would be wrong, not just rough. */
+export function missingInputs(d: RunData): string[] {
+  const out: string[] = [];
+  if (d.well.survey.length < 2) out.push('The well survey (at least two stations)');
+  if (!d.wire.dia_in) out.push('The wire size');
+  if (!d.wire.mbl_lb) out.push('The wire MBL');
+  const def = wireDefaults(d.wire);
+  if (d.wire.dia_in && !(d.wire.weight_lb_kft ?? def.weight_lb_kft)) out.push('The weight of the line, from the supplier (braided line is not solid steel)');
+  if (d.wire.dia_in && !(d.wire.stretch_ft_kft_klb ?? def.stretch_ft_kft_klb)) out.push('The stretch of the line, from the supplier');
+  if (!d.tools.length) out.push('The tool string');
+  const noWt = d.tools.filter((t) => t.weight_lb === null), noLen = d.tools.filter((t) => !t.length_ft);
+  if (noWt.length) out.push(`The weight of ${noWt.length === 1 ? noWt[0].name || 'one part' : `${noWt.length} parts`} in the string`);
+  if (noLen.length) out.push(`The length of ${noLen.length === 1 ? noLen[0].name || 'one part' : `${noLen.length} parts`} in the string`);
+  if (d.op.siwhp_psi === null) out.push('The wellhead pressure (SIWHP); 0 when there is none');
+  return out;
+}
+export function toEngine(d: RunData): RunPredictorInput {
+  const def = wireDefaults(d.wire), dia = d.wire.dia_in ?? 0;
+  const s = d.well.survey.map((r) => ({ md: ftToM(r.md_ft), inc: r.inc_deg, azi: r.azi_deg }));
+  // deeper than the survey: the last direction carries on (said in the notes)
+  const last = s[s.length - 1], max = d.op.max_depth_ft ? ftToM(d.op.max_depth_ft) : 0;
+  if (last && max > last.md + 0.01) s.push({ ...last, md: max });
+  const whp = whpForceKgf(d.op.siwhp_psi ?? 0, dia);
+  const wAir = lbKftToKgKm(d.wire.weight_lb_kft ?? def.weight_lb_kft ?? 0);
+  return {
+    well: { loc: d.facts.field, name: d.facts.well, depthRef: d.well.depth_ref, survey: s,
+      geometry: d.well.geometry.map((g) => ({ top: ftToM(g.top_ft), desc: g.desc, kind: 'Casing' as const, len: ftToM(g.length_ft), id: g.id_in ?? 0 })),
+      sections: d.well.fluids.map((f) => ({ name: f.name, top: ftToM(f.top_ft), bottom: ftToM(f.bottom_ft), type: f.name, rho: pcfToKgm3(f.density_pcf) })) },
+    wire: { name: d.wire.serial, dia, breaking: lbToKg(d.wire.mbl_lb ?? 0), maxTension: lbToKg(workingLimitLb(d.wire) ?? 0), wAir, wH2O: wAir * (6850 / 7850), stretch: stretchImpToSi(d.wire.stretch_ft_kft_klb ?? def.stretch_ft_kft_klb ?? 0) },
+    tools: d.tools.map((t) => ({ name: t.name, len: ftToM(t.length_ft ?? 0), od: t.od_in ?? 0, idd: 0, wt: lbToKg(t.weight_lb ?? 0), rollers: t.rollers_pct > 0, rollersPct: t.rollers_pct })),
+    friction: { def: d.friction.tools, wire: d.friction.wire, factor: d.friction.factor, tool: {} },
+    op: { ...defaultOperationInputs(), id: d.facts.drss_no || d.facts.ticket_no || 'run', whpRih: whp, whpPooh: whp, sbfRih: lbToKg(d.op.sbf_rih_lb), sbfPooh: lbToKg(d.op.sbf_pooh_lb),
+      wpLow: lbToKg(d.op.wp_low_lb ?? 0), wpHigh: lbToKg(d.op.wp_high_lb ?? 0), useWp: !!d.op.wp_low_lb, maxDepth: max, toolMargin: lbToKg(d.op.tool_margin_lb),
+      limits: { muLow: d.op.mu_band_pct, muHigh: d.op.mu_band_pct, rhoLow: d.op.rho_band_pct, rhoHigh: d.op.rho_band_pct } },
+  };
+}
+
+/* ------------------------------------------------------------------ the answer */
+export interface RunWarning { level: 'danger' | 'warning' | 'info'; text: string }
+export interface RunKpis {
+  max_depth_ft: number; max_pooh_lb: number; max_pooh_ft: number; max_pooh_pct: number; limit_lb: number; td_rih_lb: number; td_pooh_lb: number;
+  min_rih_lb: number; surface_need_lb: number; string_weight_lb: number; no_go_to_ft: number | null; compression_ft: number | null; stretch_ft: number; max_head_pooh_lb: number; max_pooh_high_lb: number;
+}
+const whole = (n: number) => Math.round(n).toLocaleString('en-US');
+/** From which depth the string starts to run in on its own weight against the pressure and the stuffing box: null from
+ *  the surface, or the last depth where it still does not. */
+function noGoTo(res: RunPredictorResult): number | null {
+  let last: number | null = null;
+  for (const r of res.rows) if (r.rih <= 0) last = r.D;
+  return last;
+}
+export function runKpis(d: RunData, res: RunPredictorResult): RunKpis {
+  const limit = workingLimitLb(d.wire) ?? 0, at = res.rows.find((r) => r.pooh === res.maxPooh) ?? res.rows[res.rows.length - 1], last = res.rows[res.rows.length - 1];
+  const lb = (kg: number) => round(kgToLb(kg), 1), ng = noGoTo(res);
+  const W = d.tools.reduce((a, t) => a + (t.weight_lb ?? 0), 0);
+  return {
+    max_depth_ft: round(mToFt(res.maxD), 1), max_pooh_lb: lb(res.maxPooh), max_pooh_ft: round(mToFt(at.D)), max_pooh_pct: limit ? round((kgToLb(res.maxPooh) / limit) * 100, 1) : 0, limit_lb: round(limit, 1),
+    td_rih_lb: lb(last.rih), td_pooh_lb: lb(last.pooh), min_rih_lb: lb(res.minRih), string_weight_lb: round(W, 1),
+    surface_need_lb: round(kgToLb(whpForceKgf(d.op.siwhp_psi ?? 0, d.wire.dia_in ?? 0)) + d.op.sbf_rih_lb, 1),
+    no_go_to_ft: ng === null ? null : round(mToFt(ng)), compression_ft: res.compression === null ? null : round(mToFt(res.compression)),
+    stretch_ft: round(mToFt(last.stPooh), 1), max_head_pooh_lb: lb(res.maxPoohHead), max_pooh_high_lb: res.limits ? lb(Math.max(...res.limits.map((l) => l.poohHi))) : lb(res.maxPooh),
+  };
+}
+export function runWarnings(d: RunData, k: RunKpis): RunWarning[] {
+  const out: RunWarning[] = [];
+  const add = (level: RunWarning['level'], text: string) => out.push({ level, text });
+  if (k.no_go_to_ft !== null) add('danger', k.no_go_to_ft === 0
+    ? `The string does not go in on its own: it weighs ${whole(k.string_weight_lb)} lb and the wellhead pressure and stuffing box hold up to ${whole(k.surface_need_lb)} lb at surface. Add stem weight`
+    : `Running in, the wire goes slack at surface down to ${whole(k.no_go_to_ft)} ft (lowest ${whole(k.min_rih_lb)} lb). Add stem weight`);
+  if (k.compression_ft !== null && k.compression_ft > 0) add('danger', `The string stops pulling the wire at ${whole(k.compression_ft)} ft: too steep for its weight and friction`);
+  if (k.max_pooh_pct > 100) add('danger', `Pulling out needs ${whole(k.max_pooh_lb)} lb, over the wire working limit of ${whole(k.limit_lb)} lb (${d.wire.limit_pct} % of MBL)`);
+  else if (k.max_pooh_pct > 85) add('warning', `Pulling out needs ${Math.round(k.max_pooh_pct)} % of the wire working limit`);
+  if (k.max_pooh_pct <= 100 && k.max_pooh_high_lb > k.limit_lb) add('warning', `With the friction ${d.op.mu_band_pct} % higher, pulling out needs ${whole(k.max_pooh_high_lb)} lb: over the working limit`);
+  const od = Math.max(0, ...d.tools.map((t) => t.od_in ?? 0));
+  for (const g of d.well.geometry) if (g.id_in && od >= g.id_in && g.top_ft < k.max_depth_ft) add('danger', `The largest tool OD (${od} in) does not pass ${g.desc || 'the bore'} of ${g.id_in} in at ${whole(g.top_ft)} ft`);
+  if (d.op.wp_low_lb && k.max_head_pooh_lb > d.op.wp_low_lb) add('warning', `The pull at the cable head reaches ${whole(k.max_head_pooh_lb)} lb, over the weak point low of ${whole(d.op.wp_low_lb)} lb`);
+  return out;
+}
+/** What was assumed, always shown next to the answer. */
+export function runNotes(d: RunData): string[] {
+  const out: string[] = [];
+  const s = d.well.survey, td = s.length ? s[s.length - 1].md_ft : 0, depth = d.op.max_depth_ft ?? td;
+  if (d.well_source) out.push(d.well_source);
+  out.push(`Working limit: ${d.wire.limit_pct} % of MBL`);
+  if (d.wire.weight_lb_kft === null && !d.wire.braided) out.push('Wire weight worked out for solid steel of this size');
+  if (d.wire.stretch_ft_kft_klb === null && !d.wire.braided) out.push('Wire stretch worked out from steel (E = 200 GPa)');
+  if (depth > td + 0.1 && s.length) out.push(`The survey ends at ${whole(td)} ft: below it the well carries on at ${s[s.length - 1].inc_deg}°`);
+  if (!d.well.fluids.length) out.push('No fluids: gas all the way (no buoyancy)');
+  else {
+    let reach = 0, gap = false;
+    for (const f of d.well.fluids) { if (f.top_ft > reach + 0.1) gap = true; reach = Math.max(reach, f.bottom_ft); }
+    if (gap || reach < depth - 0.1) out.push('The fluids do not cover the whole depth: gas (no buoyancy) where there is none');
+  }
+  const c = surveyTotals(s);
+  if (c.max_dls !== null && c.max_dls > DLS_CHECK) out.push(`Check the survey: ${c.max_dls}° per 100 ft at ${whole(c.max_dls_ft!)} ft`);
+  if (d.tools.some((t) => t.od_in === null)) out.push('Some parts have no OD: the bore check leaves them out');
+  if (!d.well.geometry.some((g) => g.id_in)) out.push('No casing or tubing ID: the tool OD is not checked against the bore');
+  return out;
+}
+export interface RunAnswer { missing: string[]; result: RunPredictorResult | null; kpis: RunKpis | null; warnings: RunWarning[]; notes: string[] }
+export function predict(d: RunData): RunAnswer {
+  const missing = missingInputs(d);
+  if (missing.length) return { missing, result: null, kpis: null, warnings: [], notes: [] };
+  const result = calculate(toEngine(d), { limits: true }), kpis = runKpis(d, result);
+  return { missing, result, kpis, warnings: runWarnings(d, kpis), notes: runNotes(d) };
+}
+export interface RunSpecial { min_string_lb: number | null; string_lb: number; wp_min_lb: number; wp_max_lb: number; wp_ok: boolean }
+/** The least string weight that still runs in, and the weak point window. Slower: 30 predictions. */
+export function runSpecial(d: RunData, res: RunPredictorResult): RunSpecial {
+  const s: SpecialCalc = specialCalc(toEngine(d), res), lb = (k: number) => Math.round(kgToLb(k));
+  return { min_string_lb: s.minToolWeight === null ? null : lb(s.minToolWeight), string_lb: lb(s.W0), wp_min_lb: lb(s.wpMin), wp_max_lb: lb(s.wpMax), wp_ok: s.wpOk };
+}
+
+/* ------------------------------------------------------------------ from a job */
+export interface JobForRun {
+  id: string; drss_no: string | null; ticket_no: string | null; well: string | null; field: string | null; rig: string | null; unit_number: string | null; start_date: string | null; client: string | null;
+  siwhp_psi: number | null; target_depth_ft: number | null; max_inclination_deg: number | null; max_deviation_depth_ft: number | null; min_restriction_in: number | null; min_restriction_depth_ft: number | null;
+  fluid_type: string | null; fluid_weight_pcf: number | null;
+}
+/** A path from the job's own figures, for a job whose well has no survey: straight, built to the maximum deviation at its
+ *  depth, then held. Rough on purpose, and said so. */
+export function wellFromJob(j: JobForRun): { well: WellData; source: string } {
+  const td = j.target_depth_ft ?? 0, inc = j.max_inclination_deg ?? 0;
+  const well = emptyWell();
+  if (td > 0) {
+    if (inc <= 0) well.survey = [{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: td, inc_deg: 0, azi_deg: 0 }];
+    else {
+      const at = j.max_deviation_depth_ft && j.max_deviation_depth_ft > 0 && j.max_deviation_depth_ft < td ? j.max_deviation_depth_ft : td * 0.6;
+      well.survey = [{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: round(at * 0.5), inc_deg: 0, azi_deg: 0 }, { md_ft: round(at), inc_deg: inc, azi_deg: 0 }, { md_ft: td, inc_deg: inc, azi_deg: 0 }];
+    }
+    if (j.fluid_weight_pcf) well.fluids = [{ top_ft: 0, bottom_ft: td, name: j.fluid_type ?? 'Fluid', density_pcf: j.fluid_weight_pcf }];
+  }
+  return { well, source: td > 0 ? (inc > 0 ? 'No survey on file: a rough path from the job’s maximum deviation. Add the survey before relying on this' : 'No survey on file: taken as a vertical well. Add the survey before relying on this') : '' };
+}
+export function runFromJob(j: JobForRun, o: { saved: { id: string; well: WellData } | null; wire: { serial: string; grade: string | null; size: string | null; mbl_lb: number | null } | null; tools: RunTool[]; run_no: number | null; prepared_by: string }): RunData {
+  const d = emptyRun(), rough = wellFromJob(j);
+  d.facts = { ...EMPTY_FACTS, drss_no: j.drss_no ?? '', ticket_no: j.ticket_no ?? '', client: j.client ?? '', well: j.well ?? '', field: j.field ?? '', rig: j.rig ?? '', unit_number: j.unit_number ?? '', date: j.start_date ?? '', prepared_by: o.prepared_by };
+  d.job_id = j.id; d.run_no = o.run_no;
+  if (o.saved && o.saved.well.survey.length > 1) { d.well = structuredClone(o.saved.well); d.well_id = o.saved.id; if (!d.well.fluids.length) d.well.fluids = rough.well.fluids; } else { d.well = rough.well; d.well_source = rough.source; if (o.saved) { d.well.geometry = o.saved.well.geometry; if (o.saved.well.fluids.length) d.well.fluids = o.saved.well.fluids; } }
+  if (j.min_restriction_in) d.well.geometry = [...d.well.geometry, { top_ft: j.min_restriction_depth_ft ?? 0, length_ft: 1, desc: 'Minimum restriction', id_in: j.min_restriction_in }].sort((a, b) => a.top_ft - b.top_ft);
+  if (o.wire) d.wire = { ...d.wire, serial: o.wire.serial, grade: o.wire.grade ?? '', dia_in: parseWireSize(o.wire.size), mbl_lb: o.wire.mbl_lb, braided: isBraided(o.wire.size) };
+  d.tools = o.tools;
+  d.op.siwhp_psi = j.siwhp_psi; d.op.max_depth_ft = j.target_depth_ft;
+  return d;
+}
+
+/* ------------------------------------------------------------------ importing a survey */
+/** Reads a survey from CSV, tab or space separated text, pasted cells or a LAS file: finds the MD, inclination and azimuth
+ *  columns by name, else takes the first three numbers of each row. */
+export function parseSurvey(text: string, unit: 'ft' | 'm'): { survey: SurveyRow[]; columns: string; unitHint: 'ft' | 'm' | null } | { error: string } {
+  const lines = text.replace(/\r/g, '').split('\n');
+  const isLas = lines.some((l) => /^~A/i.test(l.trim()));
+  let names: string[] | null = null, unitHint: 'ft' | 'm' | null = null, rows: string[][] = [];
+  const hint = (s: string) => { if (/\bft\b|feet|\(f\)/i.test(s)) unitHint = 'ft'; else if (/(\(|\[|\.|\s)m(etres?|eters?)?(\)|\]|\s|$)/i.test(s)) unitHint = 'm'; };
+  const split = (l: string) => (/[\t;]/.test(l) ? l.split(/[\t;]/) : /,/.test(l) ? l.split(',') : l.trim().split(/\s+/)).map((x) => x.trim().replace(/^"|"$/g, ''));
+  if (isLas) {
+    let sec = ''; names = [];
+    for (const l of lines) {
+      const t = l.trim();
+      if (!t || t.startsWith('#')) continue;
+      if (t.startsWith('~')) { sec = t[1].toUpperCase(); continue; }
+      if (sec === 'C') { const m = /^([^.\s]+)\s*\.(\S*)/.exec(t); if (m) { names.push(m[1]); if (names.length === 1) hint(` ${m[2]} `); } }
+      else if (sec === 'A') rows.push(t.split(/\s+/));
+    }
+  } else {
+    const all = lines.filter((l) => l.trim()).map(split);
+    const isNum = (x: string) => x !== '' && Number.isFinite(Number(x));
+    const first = all.findIndex((r) => r.filter(isNum).length >= 3);
+    if (first < 0) return { error: 'No rows with depth, inclination and azimuth were found' };
+    // the header is the nearest row above with names we know
+    for (let i = first - 1; i >= Math.max(0, first - 4); i--) if (all[i].some((x) => /\b(md|depth)\b|meas/i.test(x)) && all[i].some((x) => /inc|devi|angle/i.test(x))) { names = all[i]; all[i].forEach(hint); if (all[i + 1] && i + 1 < first) hint(` ${all[i + 1][names.findIndex((x) => /\bmd\b|depth|meas/i.test(x))] ?? ''} `); break; }
+    rows = all.slice(first);
+  }
+  const find = (re: RegExp) => names?.findIndex((n) => re.test(n)) ?? -1;
+  let md = find(/^(md|dept|depth|mdepth)\b|^md|measured|meas\.? ?d/i), inc = find(/inc|devi|drift|^angle/i), azi = find(/azi|azm|hazi|bearing/i);
+  const named = md >= 0 && inc >= 0 && azi >= 0;
+  if (names?.length && !named && isLas) return { error: 'The LAS file has no depth, inclination and azimuth curves' };
+  if (!named) { md = 0; inc = 1; azi = 2; }
+  const k = unit === 'm' ? 1 / FT : 1, out: SurveyRow[] = [];
+  for (const r of rows) {
+    const v = [r[md], r[inc], r[azi]].map((x) => (x === undefined || x === '' ? NaN : Number(x)));
+    if (v.some((x) => !Number.isFinite(x)) || v.some((x) => x <= -999)) continue;   // blank, note or null value
+    out.push({ md_ft: v[0] * k, inc_deg: v[1], azi_deg: v[2] });
+  }
+  if (out.length < 2) return { error: 'No rows with depth, inclination and azimuth were found' };
+  const c = cleanSurvey(out);
+  if ('error' in c) return c;
+  return { survey: c.survey, columns: named ? `${names![md]}, ${names![inc]}, ${names![azi]}` : 'the first three columns', unitHint };
+}
+
+export const kgfToLb = (v: number) => v / LB;
+export const metresToFt = (v: number) => v / FT;

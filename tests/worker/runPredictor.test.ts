@@ -1,0 +1,87 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { COUNTRY, call, rows, run, signIn, startApp, type TestApp } from './helpers';
+
+let t: TestApp;
+let sup: string, viewer: string, abroad: string;
+const survey = [{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: 9000, inc_deg: 20, azi_deg: 10 }];
+const well = { depth_ref: 'bottom', survey, geometry: [], fluids: [] };
+
+beforeAll(async () => {
+  t = await startApp();
+  sup = await signIn(t, 'sup1', { role: 'slickline_supervisor', fullName: 'Sup One' });
+  viewer = await signIn(t, 'view1', { role: 'viewer' });
+  abroad = await signIn(t, 'sup2', { role: 'slickline_supervisor', countries: ['Bahrain'] });
+  await run(t, `INSERT INTO jobs (id, country, drss_no, ticket_no, well, field, siwhp_psi, target_depth_ft, wire_serial_number, min_restriction_in, created_by) VALUES ('j1', ?, 'DR-77', 'T-1', 'HWYH-1', 'HWYH', 800, 8500, 'W-9', 2.3, 'sup1')`, COUNTRY);
+  await run(t, `INSERT INTO wg_wires (wire_serial_number, wire_grade, wire_size, status, rated_mbl_lb, country, wg_synced_at) VALUES ('W-9', 'GD31Mo', '0.125', 'Active', 2700, ?, '2026-11-29')`, COUNTRY);
+  for (const n of [1, 2]) await run(t, `INSERT INTO job_diagrams (id, job_id, kind, run_no, items) VALUES (?, 'j1', 'toolstring', ?, ?)`, `d${n}`, n, JSON.stringify([{ name: `Stem run ${n}`, length_ft: 10, od_in: 1.5, weight_lb: 100 * n }]));
+});
+afterAll(async () => { expect(t.wgCalls).toEqual([]); await t.dispose(); });
+
+describe('a job’s survey on Preparation', () => {
+  it('is kept under the job’s well, checked, and not overwritten by a stale copy', async () => {
+    expect((await call(t, 'GET', '/run-predictor/job-well/j1', { cookie: sup })).json).toMatchObject({ name: 'HWYH-1', saved: null, canEdit: true });
+    expect((await call(t, 'PUT', '/run-predictor/job-well/j1', { cookie: sup, body: { data: { survey: [{ md_ft: 'x' }] } } })).status).toBe(400);
+    expect((await call(t, 'PUT', '/run-predictor/job-well/j1', { cookie: sup, body: { data: well } })).status).toBe(200);
+    expect((await call(t, 'PUT', '/run-predictor/job-well/j1', { cookie: sup, body: { data: well } })).status).toBe(409);
+    expect((await call(t, 'PUT', '/run-predictor/job-well/j1', { cookie: viewer, body: { data: well } })).status).toBe(403);
+    expect((await call(t, 'GET', '/run-predictor/job-well/j1', { cookie: abroad })).status).toBe(404);
+    expect(await rows(t, 'SELECT name, td_ft, max_inc, stations FROM well_data')).toEqual([{ name: 'HWYH-1', td_ft: 9000, max_inc: 20, stations: 2 }]);
+  });
+});
+
+describe('predictions', () => {
+  let id = '';
+  const get = async () => (await call(t, 'GET', `/run-predictor/${id}`, { cookie: sup })).json as unknown as { data: { facts: Record<string, string>; tools: { weight_lb: number }[]; wire: Record<string, unknown>; op: Record<string, unknown>; job_id: string }; saved: { kpis: { max_pooh_lb: number } } | null; updated_at: string };
+  it('finds the job by its DRSS and takes everything from it, the string of the run asked for', async () => {
+    const hits = (await call(t, 'GET', '/run-predictor/jobs?q=DR-77', { cookie: sup })).json as unknown as { id: string }[];
+    expect(hits.map((h) => h.id)).toEqual(['j1']);
+    expect((await call(t, 'GET', '/run-predictor/jobs?q=%25', { cookie: sup })).json).toEqual([]);
+    expect((await call(t, 'GET', '/run-predictor/from-job/j1', { cookie: sup })).json).toMatchObject({ runs: [1, 2] });
+    const r = await call(t, 'POST', '/run-predictor', { cookie: sup, body: { job_id: 'j1', run: 2 } });
+    expect(r.status).toBe(201); id = r.json.id as string;
+    const p = await get();
+    expect(p.data).toMatchObject({ job_id: 'j1', facts: { drss_no: 'DR-77', well: 'HWYH-1', prepared_by: 'Sup One' }, wire: { serial: 'W-9', dia_in: 0.125, mbl_lb: 2700 }, op: { siwhp_psi: 800, max_depth_ft: 8500 } });
+    expect(p.data.tools).toMatchObject([{ name: 'Stem run 2', weight_lb: 200 }]);
+    expect(p.saved!.kpis.max_pooh_lb).toBeGreaterThan(300);
+  });
+  it('works the answer out on the server, whatever the browser sends', async () => {
+    const p = await get(), first = p.saved!.kpis.max_pooh_lb;
+    const data = { ...p.data, tools: [{ ...p.data.tools[0], weight_lb: 400 }], job_id: 'someone-elses', result: { kpis: { max_pooh_lb: 1 } } };
+    expect((await call(t, 'PUT', `/run-predictor/${id}`, { cookie: sup, body: { data, updated_at: p.updated_at } })).status).toBe(200);
+    const q = await get();
+    expect(q.saved!.kpis.max_pooh_lb).toBeGreaterThan(first + 150);
+    expect(q.data.job_id).toBe('j1');
+    expect((await call(t, 'PUT', `/run-predictor/${id}`, { cookie: sup, body: { data, updated_at: p.updated_at } })).status).toBe(409);
+  });
+  it('keeps no answer for an incomplete prediction, and no winch file from it', async () => {
+    const e = (await call(t, 'POST', '/run-predictor', { cookie: sup, body: { name: 'Empty' } })).json.id as string;
+    expect((await call(t, 'GET', `/run-predictor/${e}`, { cookie: sup })).json.saved).toBeNull();
+    expect((await call(t, 'POST', `/run-predictor/${e}/exported`, { cookie: sup, body: {} })).status).toBe(409);
+    expect((await call(t, 'POST', `/run-predictor/${id}/exported`, { cookie: sup, body: {} })).status).toBe(200);
+    expect(JSON.stringify(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'run_prediction' AND action = 'export'`))).toContain('.rpr file made');
+  });
+  it('are kept to the country, and to the Utilities rights', async () => {
+    expect((await call(t, 'GET', `/run-predictor/${id}`, { cookie: abroad })).status).toBe(404);
+    expect((await call(t, 'POST', '/run-predictor', { cookie: abroad, body: { job_id: 'j1' } })).status).toBe(404);
+    expect((await call(t, 'POST', '/run-predictor', { cookie: viewer, body: {} })).status).toBe(403);
+    expect((await call(t, 'DELETE', `/run-predictor/${id}`, { cookie: viewer })).status).toBe(403);
+    expect((await call(t, 'GET', '/run-predictor', {})).status).toBe(401);
+  });
+  it('outlive the well and the job', async () => {
+    const w = ((await call(t, 'GET', '/run-predictor/wells', { cookie: sup })).json as unknown as { wells: { id: string }[] }).wells[0];
+    expect((await call(t, 'DELETE', `/run-predictor/wells/${w.id}`, { cookie: sup })).status).toBe(200);
+    expect((await get()).saved).not.toBeNull();
+    expect((await call(t, 'POST', `/run-predictor/${id}/duplicate`, { cookie: sup, body: {} })).status).toBe(201);
+    expect((await call(t, 'DELETE', `/run-predictor/${id}`, { cookie: sup })).status).toBe(200);
+  });
+});
+
+describe('Well Data', () => {
+  it('has one record a well, whatever the capitals', async () => {
+    const r = await call(t, 'POST', '/run-predictor/wells', { cookie: sup, body: { name: 'ABQ-1', data: well } });
+    expect(r.status).toBe(201);
+    expect((await call(t, 'POST', '/run-predictor/wells', { cookie: sup, body: { name: 'abq-1', data: well } })).status).toBe(409);
+    expect((await call(t, 'GET', `/run-predictor/wells/${r.json.id}`, { cookie: abroad })).status).toBe(404);
+    expect((await call(t, 'PUT', `/run-predictor/wells/${r.json.id}`, { cookie: viewer, body: { data: well } })).status).toBe(403);
+  });
+});

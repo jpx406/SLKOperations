@@ -101,6 +101,10 @@ const router = createBrowserRouter([
       // Utilities (6z.47): the tools on their own, as projects
       { path: 'utilities/lessons', ...page(() => import('./pages/Lessons'), 'LessonList') },
       { path: 'utilities/lessons/:id', ...page(() => import('./pages/Lessons'), 'LessonEditor') },
+      { path: 'utilities/run-predictor', ...page(() => import('./pages/RunPredictor'), 'RunList') },
+      { path: 'utilities/run-predictor/:id', ...page(() => import('./pages/RunPredictor'), 'RunEditor') },
+      { path: 'utilities/wells', ...page(() => import('./pages/WellData'), 'WellList') },
+      { path: 'utilities/wells/:id', ...page(() => import('./pages/WellData'), 'WellEditor') },
       { path: 'utilities/:slug', ...page(() => import('./pages/Utilities'), 'UtilityList') },
       { path: 'utilities/:slug/:id', ...page(() => import('./pages/Utilities'), 'UtilityProject') },
       { path: 'admin/users', ...page(() => import('./pages/AdminUsers'), 'AdminUsers') },

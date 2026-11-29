@@ -124,6 +124,11 @@ export const WRITE_RULES: { method: string; re: RegExp; menu: string; action: ke
   { method: 'POST', re: /^\/api\/utilities(\/[^/]+\/(duplicate|files|pdf))?$/, menu: 'utilities', action: 'edit' },
   { method: 'PUT', re: /^\/api\/utilities\/[^/]+(\/state)?$/, menu: 'utilities', action: 'edit' },
   { method: 'DELETE', re: /^\/api\/utilities\/[^/]+(\/files\/[^/]+)?$/, menu: 'utilities', action: 'edit' },
+  // Run Predictor and Well Data (6z.78): deleting is checked in the route; a job's well needs the Preparation right there
+  { method: 'POST', re: /^\/api\/run-predictor(\/wells|\/[^/]+\/(duplicate|exported))?$/, menu: 'utilities', action: 'edit' },
+  { method: 'PUT', re: /^\/api\/run-predictor\/job-well\/[^/]+$/, menu: 'jobs', action: 'edit' },
+  { method: 'PUT', re: /^\/api\/run-predictor\/(wells\/)?[^/]+$/, menu: 'utilities', action: 'edit' },
+  { method: 'DELETE', re: /^\/api\/run-predictor\/(wells\/)?[^/]+$/, menu: 'utilities', action: 'edit' },
   // lessons and best practices (6z.57): who starts, edits, reviews and approves is checked in the route (Knowledge Hub
   // approvers and admins start them; the chosen reviewer and approver act on them), so the menu's view right is enough
   { method: 'POST', re: /^\/api\/lessons(\/[^/]+(\/(pictures|analyse|arrange|template|submit|review|approve|send-back|revise))?)?$/, menu: 'utilities', action: 'view' },
@@ -239,6 +244,8 @@ export const READ_RULES: { re: RegExp; menus: string[] | 'any' }[] = [
   { re: /^\/api\/winch\/state\/[^/]+$/, menus: ['jobs'] },
   { re: /^\/api\/joblog\/[^/]+(\/versions)?$/, menus: ['jobs'] },
   { re: /^\/api\/utilities(\/[^/]+(\/(state|files(\/[^/]+)?))?)?$/, menus: ['utilities'] },
+  { re: /^\/api\/run-predictor\/job-well\/[^/]+$/, menus: ['jobs'] },
+  { re: /^\/api\/run-predictor(\/(wells|from-job)\/[^/]+|\/[^/]+)?$/, menus: ['utilities'] },
   { re: /^\/api\/lessons\/company-templates(\/[^/]+\/[^/]+\/(file|style))?$/, menus: ['utilities'] },
   { re: /^\/api\/lessons(\/(templates|logo)\/[^/]+\/[^/]+|\/[^/]+(\/(pictures\/[^/]+|source|pdf|pptx|logo))?)?$/, menus: ['utilities', 'knowledge_hub'] },
   { re: /^\/api\/employees$/, menus: ['jobs', 'attendance', 'headcount_roster'] },

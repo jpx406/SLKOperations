@@ -2155,3 +2155,16 @@ Owner's decisions: track set in Users & Roles with a default from the position; 
 - Values typed into the earlier CDP Progress screen stay in the dataset but are no longer read.
 
 **Verified:** `npm run check` (585 Node, 56 Worker tests; 8 on who reads and changes what). In the preview as an approver (module done by hand, exemption, value, appraisal, reload) and with a non-approver's server reply (own row only, fields locked, self-evaluation form), 1280 and 390 px, no console errors, no sideways scroll. Not deployed.
+
+## 6z.78 Utilities: Run Predictor and Well Data
+
+From the owner's run predictor package. It was written against an older app (migration 0003, Drizzle, its own Utilities right and Toolstring Creator), so the engine was taken as it is and the rest built on what the app has.
+
+- **Engine** (`src/shared/runPredictor`): physics unchanged; the survey lookup and the weight search are faster with the same results. The golden test now covers every shared depth and the limits band: 3.6 % worst against the one SmartOffice run (the package checked six depths).
+- **Around it** (`runData.ts`): app units, and what the package lacked: a stop when the string cannot go in against the wellhead pressure and stuffing box, no prediction with a missing part weight, SIWHP or braided line weight (the package took zero, or solid steel), no invented depth, a restriction below the run left out, the band's highest pull checked, and every assumption listed. TVD is minimum curvature.
+- **Screens:** Utilities › Run Predictor (start from a job by DRSS number, or empty; tension, cable head, stretch, path, table, .rpr compare and export, PDF) and Well Data (survey from Excel, CSV, text or LAS, casing, fluids, path). Preparation has a Well survey section, kept under the job's well.
+- **Data:** migration 0045 (`well_data`, `run_predictions`). A prediction keeps its own copy of the well, wire and string, and the server works out the answer again on saving.
+
+Owner's decisions: Run Predictor and Well Data only (tool strings from the existing diagrams and catalogue); ask for a job by DRSS and take everything including the BHA, survey on Preparation; working limit 50 % of MBL; .rpr export on. The SmartOffice manual and report are not in the repository; the sample .rpr is, for the test.
+
+**Verified:** `npm run check` (615 Node, 63 Worker tests). In the preview: survey pasted in metres on Preparation, prediction started by DRSS with run choice, stop warnings for pressure and working limit, save, PDF, .rpr, every view, 1440 and 390 px, no console errors, no sideways scroll. Not compared with a real job. Not deployed.
