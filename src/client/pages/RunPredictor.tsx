@@ -3,16 +3,18 @@ import { ArrowLeft, Copy, FileDown, FileUp, FolderOpen, Plus, RefreshCw, Trash2 
 import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { riyadhStamp } from '../../shared/dates';
-import type { Part } from '../../shared/diagram';
-import { cleanRun, emptyWell, isBraided, parseWireSize, predict, runSpecial, wireDefaults, workingLimitLb, type RunAnswer, type RunData, type RunSpecial, type RunTool, type WellData } from '../../shared/runPredictor/runData';
-import { ALL_PARTS, DEFAULT_PARTS, NOT_VALIDATED, REPORT_PARTS, SUMMARY_PARTS, emptyParts, readParts, runPdf, type ReportPart } from '../../shared/runPredictor/runPdf';
+import { stringTotals, type Row } from '../../shared/diagram';
+import { cleanRun, emptyWell, isBraided, parseWireSize, predict, runSpecial, smallestBore, toTool, wireDefaults, workingLimitLb, type RunAnswer, type RunData, type RunSpecial, type RunTool, type WellData } from '../../shared/runPredictor/runData';
+import { ALL_PARTS, DEFAULT_PARTS, NOT_VALIDATED, REPORT_PARTS, SUMMARY_PARTS, emptyParts, readParts, type ReportPart } from '../../shared/runPredictor/reportParts';
 import { readRpr, writeRpr, type RprRecord } from '../../shared/runPredictor/rpr';
 import { kgToLb, mToFt } from '../../shared/runPredictor/units';
-import { ApiError, api, saveFile } from '../api';
+import { ApiError, api, apiRaw, saveFile } from '../api';
 import { useMe } from '../auth';
 import { Dialog } from '../components/Dialog';
 import { SearchSelect } from '../components/SearchSelect';
 import { Banner, Button, Card, EmptyState, Field, PageTitle, Skeleton, cx, inputClass } from '../components/ui';
+import { DiagramWorkspace } from './DiagramWorkspace';
+import type { JobFacts } from './Diagrams';
 import { NumCell, WellForm, WellPath } from './WellData';
 
 // Run Predictor (6z.78): the wire tension running in and pulling out, worked out in the page as the inputs change and
@@ -114,7 +116,7 @@ const TABS: [Tab, string][] = [['tension', 'Tension'], ['head', 'Cable head'], [
 function Editor({ run }: { run: RunReply }) {
   const qc = useQueryClient();
   const [d, setD] = useState(run.data), [name, setName] = useState(run.name), [tab, setTab] = useState<Tab>('tension'), [open, setOpen] = useState<'' | 'well' | 'job' | 'report'>('');
-  const [metric, setMetric] = useState(false), [ref, setRef] = useState<{ name: string; rows: RprRecord[] } | null>(null), [special, setSpecial] = useState<{ for: RunData; s: RunSpecial } | null>(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const [view, setView] = useState<'run' | 'string'>('run'), [metric, setMetric] = useState(false), [ref, setRef] = useState<{ name: string; rows: RprRecord[] } | null>(null), [special, setSpecial] = useState<{ for: RunData; s: RunSpecial } | null>(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const canEdit = run.canEdit, set = (p: Partial<RunData>) => { setMsg(null); setD((x) => ({ ...x, ...p })); };
   const shown = useDeferredValue(d);
   const a: RunAnswer = useMemo(() => { try { const c = cleanRun(shown); return 'error' in c ? { missing: [c.error], result: null, kpis: null, warnings: [], notes: [] } : predict(c.data); } catch (e) { return { missing: [`It could not be worked out: ${(e as Error).message}`], result: null, kpis: null, warnings: [], notes: [] }; } }, [shown]);
@@ -131,13 +133,14 @@ function Editor({ run }: { run: RunReply }) {
     setMsg(null);
     try { await api(`/run-predictor/${run.id}/exported`, { method: 'POST' }); saveFile(fileName('rpr'), writeRpr(a.result!), 'application/octet-stream'); } catch (e) { setMsg({ ok: false, t: (e as Error).message }); }
   };
-  const makePdf = (parts: ReportPart[]) => {
-    const s = parts.includes('special') ? sp ?? runSpecial(d, a.result!) : null;
-    if (s && !sp) setSpecial({ for: d, s });
-    saveFile(fileName('pdf'), runPdf({ name, data: d, answer: a, special: s, saved: riyadhStamp(run.updated_at), by: d.facts.prepared_by, parts }) as BlobPart, 'application/pdf');
+  const makePdf = async (parts: ReportPart[]) => {
+    const res = await apiRaw(`/run-predictor/${run.id}/report`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parts }) });
+    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `the server answered ${res.status}`);
+    saveFile(fileName('pdf'), await res.blob(), 'application/pdf');
   };
   const doSpecial = () => { setBusy(true); setTimeout(() => { try { setSpecial({ for: d, s: runSpecial(d, a.result!) }); } finally { setBusy(false); } }, 30); };
   const stop = a.warnings.some((w) => w.level === 'danger');
+  const totals = stringTotals(d.tools);
   const why = !a.result ? 'Fill in what is missing first' : dirty ? 'Save first' : undefined;
   return (
     <section aria-labelledby="re-title" className="space-y-4">
@@ -155,6 +158,10 @@ function Editor({ run }: { run: RunReply }) {
         {canEdit && <Button size="sm" variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => { setMsg(null); save.mutate(); }}>Save</Button>}
       </div>
       {msg && <Banner tone={msg.ok ? 'success' : 'danger'}>{msg.t}</Banner>}
+      {view === 'string' ? <>
+        <div className="flex flex-wrap items-center gap-2"><Button size="sm" onClick={() => setView('run')}><ArrowLeft aria-hidden className="size-3.5" />Back to the prediction</Button><h2 className="text-sm font-semibold">Tool string</h2>{k && <span className="text-xs text-text-muted">Pulling out {n0(k.max_pooh_lb)} lb, {Math.round(k.max_pooh_pct)} % of the working limit</span>}{stop && <span className="text-xs font-bold text-danger">Stop: see the prediction</span>}</div>
+        <StringView d={d} set={set} canEdit={canEdit} runId={run.id} />
+      </> : <>
       <Banner tone="info">{NOT_VALIDATED}</Banner>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_29rem]">
@@ -197,7 +204,10 @@ function Editor({ run }: { run: RunReply }) {
               <Num id="w-wt" label="Weight in air" unit="lb/kft" v={d.wire.weight_lb_kft} off={!canEdit} on={(v) => set({ wire: { ...d.wire, weight_lb_kft: v } })} hint={d.wire.braided ? 'From the supplier' : `Blank: ${wireDefaults(d.wire).weight_lb_kft ?? '—'}`} />
               <Num id="w-st" label="Stretch" unit="ft/kft/klb" v={d.wire.stretch_ft_kft_klb} off={!canEdit} on={(v) => set({ wire: { ...d.wire, stretch_ft_kft_klb: v } })} hint={d.wire.braided ? 'From the supplier' : `Blank: ${wireDefaults(d.wire).stretch_ft_kft_klb ?? '—'}`} />
             </div></Group>
-          <Group title="Tool string"><Tools d={d} set={set} canEdit={canEdit} /></Group>
+          <Group title="Tool string" aside={<Button size="sm" variant="ghost" onClick={() => setView('string')}>{canEdit ? 'Edit' : 'See'} the diagram</Button>}>
+            {d.tools.length ? <><ol className="space-y-0.5 text-xs">{d.tools.map((t, i) => <li key={i} className="flex gap-2"><span className="w-4 text-right text-text-subtle">{i + 1}</span><span className="min-w-0 flex-1 truncate">{t.name}</span><span className={cx('font-mono', (t.weight_lb === null || !t.length_ft) && 'font-bold text-warning')}>{t.length_ft ?? '—'} ft · {t.weight_lb ?? '—'} lb</span></li>)}</ol>
+              <p className="mt-2 text-xs text-text-muted">{totals.length_ft.toFixed(1)} ft · {(totals.weight_lb ?? 0).toFixed(1)} lb · largest OD {totals.max_od_in ?? '—'} in</p></> : <p className="text-sm text-text-muted">No tool string yet.</p>}
+          </Group>
           <Group title="Operation"><div className="grid grid-cols-2 gap-3">
             <Num id="o-wp" label="SIWHP" unit="psi" v={d.op.siwhp_psi} off={!canEdit} on={(v) => set({ op: { ...d.op, siwhp_psi: v } })} hint="0 when there is none" />
             <Num id="o-dep" label="Depth" unit="ft" v={d.op.max_depth_ft} off={!canEdit} on={(v) => set({ op: { ...d.op, max_depth_ft: v } })} hint="Blank: survey TD" />
@@ -216,10 +226,12 @@ function Editor({ run }: { run: RunReply }) {
         </div>
       </div>
 
+      </>}
+
       {open === 'well' && <Dialog title={`Well of this prediction${d.facts.well ? `: ${d.facts.well}` : ''}`} onClose={() => setOpen('')} size="xl">
         <p className="mb-3 text-xs text-text-muted">This is the prediction’s own copy. Changing it here does not change Well Data.</p>
         <WellForm well={d.well} canEdit={canEdit} onChange={(well: WellData) => set({ well, well_source: well.survey === d.well.survey ? d.well_source : '', well_id: well.survey === d.well.survey ? d.well_id : null })} /></Dialog>}
-      {open === 'report' && <ReportDialog empty={emptyParts(d)} onClose={() => setOpen('')} onMake={(parts) => { makePdf(parts); setOpen(''); }} />}
+      {open === 'report' && <ReportDialog empty={emptyParts(d)} onClose={() => setOpen('')} onMake={async (parts) => { await makePdf(parts); setOpen(''); }} />}
       {open === 'job' && <Dialog title="Details" onClose={() => setOpen('')}><div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {([['drss_no', 'DRSS'], ['ticket_no', 'Ticket'], ['client', 'Client'], ['well', 'Well'], ['field', 'Field'], ['rig', 'Rig'], ['unit_number', 'Unit'], ['date', 'Date'], ['prepared_by', 'Prepared by'], ['comments', 'Comments']] as const).map(([key, l]) => <Field key={key} id={`fa-${key}`} label={l}><input id={`fa-${key}`} type={key === 'date' ? 'date' : 'text'} className={inputClass} disabled={!canEdit} value={d.facts[key]} onChange={(e) => set({ facts: { ...d.facts, [key]: e.target.value } })} /></Field>)}
       </div></Dialog>}
@@ -229,14 +241,14 @@ function Editor({ run }: { run: RunReply }) {
 
 /** What goes in the PDF. The choice is remembered on this device. */
 const PARTS_KEY = 'slk-run-report-parts';
-function ReportDialog({ empty, onClose, onMake }: { empty: ReportPart[]; onClose: () => void; onMake: (parts: ReportPart[]) => void }) {
+function ReportDialog({ empty, onClose, onMake }: { empty: ReportPart[]; onClose: () => void; onMake: (parts: ReportPart[]) => Promise<void> }) {
   const [on, setOn] = useState<ReportPart[]>(() => { try { return readParts(JSON.parse(localStorage.getItem(PARTS_KEY) ?? 'null')) ?? DEFAULT_PARTS; } catch { return DEFAULT_PARTS; } });
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const pick = (k: ReportPart, yes: boolean) => setOn(ALL_PARTS.filter((x) => (x === k ? yes : on.includes(x))));
-  const make = () => {
+  const make = async () => {
     setBusy(true); setError('');
     try { localStorage.setItem(PARTS_KEY, JSON.stringify(on)); } catch { /* private window: not remembered */ }
-    setTimeout(() => { try { onMake(on); } catch (e) { setError(`The report could not be made: ${(e as Error).message}`); setBusy(false); } }, 30);
+    try { await onMake(on); } catch (e) { setError(`The report could not be made: ${(e as Error).message}`); setBusy(false); }
   };
   return (
     <Dialog title="What goes in the report" onClose={onClose} size="lg">
@@ -249,7 +261,7 @@ function ReportDialog({ empty, onClose, onMake }: { empty: ReportPart[]; onClose
             {REPORT_PARTS.filter((p) => p.group === g).map((p) => <label key={p.key} className="flex min-h-8 items-center gap-2 text-sm"><input type="checkbox" className="size-4" checked={on.includes(p.key)} onChange={(e) => pick(p.key, e.target.checked)} />{p.label}{empty.includes(p.key) && <span className="text-xs text-text-subtle">none on this prediction</span>}</label>)}
           </fieldset>)}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2"><span className="mr-auto text-xs text-text-subtle">{on.length} of {ALL_PARTS.length} chosen</span><Button variant="ghost" type="button" onClick={onClose}>Cancel</Button><Button variant="primary" type="button" loading={busy} onClick={make}><FileDown aria-hidden className="size-4" />Make the PDF</Button></div>
+        <div className="flex flex-wrap items-center justify-end gap-2"><span className="mr-auto text-xs text-text-subtle">{on.length} of {ALL_PARTS.length} chosen</span><Button variant="ghost" type="button" onClick={onClose}>Cancel</Button><Button variant="primary" type="button" loading={busy} onClick={() => void make()}><FileDown aria-hidden className="size-4" />Make the PDF</Button></div>
       </div>
     </Dialog>
   );
@@ -272,38 +284,25 @@ function WirePick({ d, set }: { d: RunData; set: (p: Partial<RunData>) => void }
   return <SearchSelect ariaLabel="Wire from WIREGUARD" value={d.wire.serial} placeholder="Wire from WIREGUARD…" options={opts} onChange={(v) => { const w = list.find((x) => x.serial === v); set({ wire: w ? { ...d.wire, serial: w.serial, grade: w.grade ?? '', dia_in: parseWireSize(w.size), mbl_lb: w.mbl_lb, braided: isBraided(w.size), weight_lb_kft: null, stretch_ft_kft_klb: null } : { ...d.wire, serial: '', grade: '' } }); }} />;
 }
 
-function Tools({ d, set, canEdit }: { d: RunData; set: (p: Partial<RunData>) => void; canEdit: boolean }) {
-  const parts = useQuery({ queryKey: ['parts'], queryFn: () => api<(Part & { family: string })[]>('/diagrams/parts'), staleTime: 300_000 });
+/** The tool string, in the Tool String Diagram's own editor. */
+function StringView({ d, set, canEdit, runId }: { d: RunData; set: (p: Partial<RunData>) => void; canEdit: boolean; runId: string }) {
   const strings = useQuery({ queryKey: ['utilities', 'toolstring'], queryFn: () => api<{ projects: { id: string; name: string; well: string | null }[] }>('/utilities?kind=toolstring') });
-  const [err, setErr] = useState('');
-  const put = (tools: RunTool[]) => set({ tools }), one = (i: number, p: Partial<RunTool>) => put(d.tools.map((t, j) => (j === i ? { ...t, ...p } : t)));
-  const move = (i: number, by: number) => { const j = i + by; if (j < 0 || j >= d.tools.length) return; const t = [...d.tools]; [t[i], t[j]] = [t[j], t[i]]; put(t); };
+  const [err, setErr] = useState(''), [taken, setTaken] = useState(0);
   const take = async (id: string) => {
     if (!id) return; setErr('');
-    try { const p = await api<{ data: { rows?: { name: string; length_ft: number | null; od_in: number | null; weight_lb: number | null }[] } }>(`/utilities/${id}`); const r = p.data.rows ?? []; if (!r.length) throw new Error('That tool string has no parts'); put(r.map((x) => ({ name: x.name, length_ft: x.length_ft, od_in: x.od_in, weight_lb: x.weight_lb, rollers_pct: 0 }))); set({ run_no: null }); } catch (e) { setErr((e as Error).message); }
+    try { const p = await api<{ data: { rows?: unknown[]; run?: number } }>(`/utilities/${id}`), r = p.data.rows ?? []; if (!r.length) throw new Error('That tool string has no parts'); set({ tools: r.map(toTool), run_no: d.job_id ? d.run_no : Number(p.data.run) || 1 }); setTaken((n) => n + 1); } catch (e) { setErr((e as Error).message); }
   };
-  const sum = (k: 'length_ft' | 'weight_lb') => d.tools.reduce((s, t) => s + (t[k] ?? 0), 0);
-  const small = cx(inputClass, 'h-(--layout-control-sm) px-1.5 font-mono text-xs');
+  const f = d.facts;
+  const job: JobFacts = { client: f.client, id: runId, ticket_no: f.ticket_no || null, drss_no: f.drss_no || null, well: f.well || null, field: f.field || null, rig: f.rig || null, unit_number: f.unit_number || null, start_date: f.date || null, sdm_username: null, sdm_name: null,
+    siwhp_psi: d.op.siwhp_psi, h2s_ppm: null, min_restriction_in: smallestBore(d), wire_serial_number: d.wire.serial || null, wire_in: d.wire.dia_in, target_depth_ft: d.op.max_depth_ft };
+  // a row that came from the catalogue has no rollers yet
+  const put = (rows: Row[]) => set({ tools: rows.map((r) => ({ ...r, rollers_pct: (r as Partial<RunTool>).rollers_pct ?? 0 })) });
   return (
-    <div className="space-y-2">
-      {d.tools.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[27rem] text-xs">
-        <thead><tr className="text-left text-text-muted">{['Part, top first', 'OD in', 'ft', 'lb', 'Rollers %', ''].map((h) => <th key={h} scope="col" className="px-1 pb-1 font-normal">{h}</th>)}</tr></thead>
-        <tbody>{d.tools.map((t, i) => <tr key={i}>
-          <td className="min-w-36 p-0.5"><input title={t.name} aria-label={`Part ${i + 1} name`} disabled={!canEdit} className={cx(small, 'font-sans')} value={t.name} onChange={(e) => one(i, { name: e.target.value })} /></td>
-          <td className="w-16 p-0.5"><NumCell className={small} label={`Part ${i + 1} OD`} disabled={!canEdit} value={t.od_in} onSave={(v) => one(i, { od_in: v })} /></td>
-          <td className="w-14 p-0.5"><NumCell className={cx(small, !t.length_ft && 'border-warning')} label={`Part ${i + 1} length`} disabled={!canEdit} value={t.length_ft} onSave={(v) => one(i, { length_ft: v })} /></td>
-          <td className="w-16 p-0.5"><NumCell className={cx(small, t.weight_lb === null && 'border-warning')} label={`Part ${i + 1} weight`} disabled={!canEdit} value={t.weight_lb} onSave={(v) => one(i, { weight_lb: v })} /></td>
-          <td className="w-14 p-0.5"><NumCell className={small} label={`Part ${i + 1} friction taken off by rollers, percent`} disabled={!canEdit} value={t.rollers_pct || null} onSave={(v) => one(i, { rollers_pct: v ?? 0 })} /></td>
-          {canEdit && <td className="whitespace-nowrap p-0.5"><button type="button" aria-label={`Move part ${i + 1} up`} className="px-1 text-text-muted hover:text-text" onClick={() => move(i, -1)}>↑</button><button type="button" aria-label={`Move part ${i + 1} down`} className="px-1 text-text-muted hover:text-text" onClick={() => move(i, 1)}>↓</button><button type="button" aria-label={`Remove part ${i + 1}`} className="px-1 text-danger" onClick={() => put(d.tools.filter((_, j) => j !== i))}>×</button></td>}
-        </tr>)}</tbody>
-      </table></div>}
-      {d.tools.length > 0 && <p className="text-xs text-text-muted">{sum('length_ft').toFixed(1)} ft · {sum('weight_lb').toFixed(1)} lb · largest OD {Math.max(0, ...d.tools.map((t) => t.od_in ?? 0))} in</p>}
-      {canEdit && <>
-        <SearchSelect ariaLabel="Add a part from the catalogue" value="" allowEmpty={false} placeholder="Add a part…" options={(parts.data ?? []).filter((p) => p.family === 'tool').map((p) => ({ value: p.id, label: p.name, hint: p.weight_lb === null ? 'no weight' : `${p.weight_lb} lb` }))} onChange={(v) => { const p = parts.data?.find((x) => x.id === v); if (p) put([...d.tools, { name: p.name, length_ft: p.length_ft, od_in: p.od_in, weight_lb: p.weight_lb, rollers_pct: 0 }]); }} />
-        <SearchSelect ariaLabel="Take a Tool String Diagram" value="" allowEmpty={false} placeholder="Take a Tool String Diagram…" options={(strings.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.well ?? '' }))} onChange={(v) => void take(v)} />
-        <Button size="sm" variant="ghost" onClick={() => put([...d.tools, { name: 'Part', length_ft: null, od_in: null, weight_lb: null, rollers_pct: 0 }])}><Plus aria-hidden className="size-3.5" />Type a part</Button>
-      </>}
-      {err && <p className="text-xs text-danger">{err}</p>}
+    <div className="space-y-3">
+      {err && <Banner tone="danger">{err}</Banner>}
+      <DiagramWorkspace key={taken} kind="toolstring" rows={d.tools} onRows={put} job={job} run={d.run_no ?? 1} rev={0} canEdit={canEdit}
+        start={canEdit && <div className="w-64"><SearchSelect ariaLabel="Take a Tool String Diagram" value="" allowEmpty={false} placeholder="Take a Tool String Diagram…" options={(strings.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.well ?? '' }))} onChange={(v) => void take(v)} /></div>}
+        side={(sel) => sel != null && d.tools[sel] ? <Card className="p-4"><Num id="t-rol" label="Friction the rollers take off" unit="%" v={d.tools[sel].rollers_pct || null} off={!canEdit} hint="Run Predictor only; blank when there are none" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, rollers_pct: Math.min(100, Math.max(0, v ?? 0)) } : t)))} /></Card> : null} />
     </div>
   );
 }

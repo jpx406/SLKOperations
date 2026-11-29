@@ -13,7 +13,7 @@ beforeAll(async () => {
   abroad = await signIn(t, 'sup2', { role: 'slickline_supervisor', countries: ['Bahrain'] });
   await run(t, `INSERT INTO jobs (id, country, drss_no, ticket_no, well, field, siwhp_psi, target_depth_ft, wire_serial_number, min_restriction_in, created_by) VALUES ('j1', ?, 'DR-77', 'T-1', 'HWYH-1', 'HWYH', 800, 8500, 'W-9', 2.3, 'sup1')`, COUNTRY);
   await run(t, `INSERT INTO wg_wires (wire_serial_number, wire_grade, wire_size, status, rated_mbl_lb, country, wg_synced_at) VALUES ('W-9', 'GD31Mo', '0.125', 'Active', 2700, ?, '2026-11-29')`, COUNTRY);
-  for (const n of [1, 2]) await run(t, `INSERT INTO job_diagrams (id, job_id, kind, run_no, items) VALUES (?, 'j1', 'toolstring', ?, ?)`, `d${n}`, n, JSON.stringify([{ name: `Stem run ${n}`, length_ft: 10, od_in: 1.5, weight_lb: 100 * n }]));
+  for (const n of [1, 2]) await run(t, `INSERT INTO job_diagrams (id, job_id, kind, run_no, items) VALUES (?, 'j1', 'toolstring', ?, ?)`, `d${n}`, n, JSON.stringify([{ part_id: null, kind: 'stem', name: `Stem run ${n}`, length_ft: 10, od_in: 1.5, weight_lb: 100 * n, fn_in: 1.375, top_conn: '15/16"-10', bottom_conn: '15/16"-10' }]));
 });
 afterAll(async () => { expect(t.wgCalls).toEqual([]); await t.dispose(); });
 
@@ -41,7 +41,7 @@ describe('predictions', () => {
     expect(r.status).toBe(201); id = r.json.id as string;
     const p = await get();
     expect(p.data).toMatchObject({ job_id: 'j1', facts: { drss_no: 'DR-77', well: 'HWYH-1', prepared_by: 'Sup One' }, wire: { serial: 'W-9', dia_in: 0.125, mbl_lb: 2700 }, op: { siwhp_psi: 800, max_depth_ft: 8500 } });
-    expect(p.data.tools).toMatchObject([{ name: 'Stem run 2', weight_lb: 200 }]);
+    expect(p.data.tools).toMatchObject([{ name: 'Stem run 2', weight_lb: 200, kind: 'stem', fn_in: 1.375, top_conn: '15/16"-10' }]);
     expect(p.saved!.kpis.max_pooh_lb).toBeGreaterThan(300);
   });
   it('works the answer out on the server, whatever the browser sends', async () => {
@@ -59,6 +59,13 @@ describe('predictions', () => {
     expect((await call(t, 'POST', `/run-predictor/${e}/exported`, { cookie: sup, body: {} })).status).toBe(409);
     expect((await call(t, 'POST', `/run-predictor/${id}/exported`, { cookie: sup, body: {} })).status).toBe(200);
     expect(JSON.stringify(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'run_prediction' AND action = 'export'`))).toContain('.rpr file made');
+  });
+  it('make their report on the server from what is saved, for anyone who sees them', async () => {
+    const r = await call(t, 'POST', `/run-predictor/${id}/report`, { cookie: viewer, body: { parts: ['string_drawing', 'special', 'nonsense'] } });
+    expect(r.status).toBe(200);
+    expect(String(r.json).startsWith('%PDF')).toBe(true);
+    expect(String(r.json)).toContain('SLICKLINE STRING DIAGRAM'); expect(String(r.json)).toContain('Stem run 2'); expect(String(r.json)).toContain('Least string to run in'); expect(String(r.json)).not.toContain('Wire tension at surface');
+    expect((await call(t, 'POST', `/run-predictor/${id}/report`, { cookie: abroad, body: {} })).status).toBe(404);
   });
   it('are kept to the country, and to the Utilities rights', async () => {
     expect((await call(t, 'GET', `/run-predictor/${id}`, { cookie: abroad })).status).toBe(404);

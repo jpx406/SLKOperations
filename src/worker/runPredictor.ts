@@ -1,7 +1,10 @@
 import { Hono } from 'hono';
 import { canEditStage } from '../shared/stages';
 import { copyName } from '../shared/utilities';
-import { ENGINE_VERSION, cleanRun, cleanWell, emptyRun, predict, runFromJob, surveyTotals, type JobForRun, type RunTool, type WellData } from '../shared/runPredictor/runData';
+import { ENGINE_VERSION, cleanRun, cleanWell, emptyRun, predict, runFromJob, runSpecial, surveyTotals, toTool, type JobForRun, type WellData } from '../shared/runPredictor/runData';
+import { DEFAULT_PARTS, readParts } from '../shared/runPredictor/reportParts';
+import { runPdf } from '../shared/runPredictor/runPdf';
+import { riyadhStamp } from '../shared/dates';
 import type { AppBindings, AuthedUser, Env } from './env';
 import { getJob } from './jobs';
 import { logRow } from './lib';
@@ -120,10 +123,6 @@ runPredictor.get('/jobs', async (c) => {
   return c.json(results);
 });
 
-type Part = { name?: unknown; component?: unknown; length_ft?: unknown; od_in?: unknown; weight_lb?: unknown };
-const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const toTools = (rows: Part[]): RunTool[] => rows.map((r) => ({ name: text(r.name ?? r.component, 80) || 'Part', length_ft: n(r.length_ft), od_in: n(r.od_in), weight_lb: n(r.weight_lb), rollers_pct: 0 }));
-
 /** Everything a prediction takes from a job: well and survey, wire, pressure, depth, and the string of one run. */
 async function fromJob(env: Env, u: AuthedUser, jobId: string, run: number | null) {
   const job = u.menus.jobs?.view ? await getJob(env, u, jobId) : null;
@@ -134,7 +133,7 @@ async function fromJob(env: Env, u: AuthedUser, jobId: string, run: number | nul
     env.DB.prepare(`SELECT run_no, items FROM job_diagrams WHERE job_id = ? AND kind = 'toolstring' AND items <> '[]' ORDER BY run_no`).bind(jobId).all<{ run_no: number; items: string }>(),
   ]);
   const runs = strings.results.map((s) => s.run_no), pick = strings.results.find((s) => s.run_no === run) ?? strings.results[0];
-  const tools = pick ? toTools(parse<Part[]>(pick.items) ?? []) : toTools((job.toolstring ?? []) as unknown as Part[]);
+  const tools = (pick ? parse<unknown[]>(pick.items) ?? [] : ((job.toolstring ?? []) as unknown[])).map(toTool);
   const j = job as unknown as JobForRun;
   const data = runFromJob({ ...j, client: job.location ?? null, max_deviation_depth_ft: job.max_deviation_depth_ft ?? null, min_restriction_depth_ft: job.min_restriction_depth_ft ?? null },
     { saved: saved ? wellOf(saved) : null, wire, tools, run_no: pick?.run_no ?? null, prepared_by: u.fullName });
@@ -225,6 +224,18 @@ runPredictor.post('/:id/duplicate', async (c) => {
     audit(c.env, u, 'duplicate', 'run_prediction', id, `Run prediction “${name}” from “${r.name}”`),
   ]);
   return c.json({ id }, 201);
+});
+
+/** The report of the saved prediction as a PDF, with the parts asked for: { parts }. */
+runPredictor.post('/:id/report', async (c) => {
+  const u = c.get('user'), r = await findRun(c.env, u, c.req.param('id'));
+  if (!r) return c.json({ error: 'Prediction not found' }, 404);
+  const b = await readBody(c), parts = readParts(b?.parts) ?? DEFAULT_PARTS, clean = cleanRun(parse(r.data));
+  if ('error' in clean) return c.json({ error: 'This prediction could not be read' }, 500);
+  const answer = predict(clean.data);
+  if (!answer.result) return c.json({ error: `The prediction is not complete. Still needed: ${answer.missing.join('; ')}` }, 409);
+  const bytes = runPdf({ name: r.name, data: clean.data, answer, special: parts.includes('special') ? runSpecial(clean.data, answer.result) : null, saved: riyadhStamp(r.updated_at), savedAt: r.updated_at, by: clean.data.facts.prepared_by || u.fullName, parts });
+  return new Response(bytes, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="run-prediction.pdf"', 'Cache-Control': 'private, no-store' } });
 });
 
 /** Notes that a winch file was made from the saved prediction (the file itself is written in the page). */

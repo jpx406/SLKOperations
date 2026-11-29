@@ -2176,3 +2176,10 @@ Owner's decisions: Run Predictor and Well Data only (tool strings from the exist
 - The job details, answer, warnings, assumptions and planning aid notice are always in it. Long values shrink to their column.
 
 **Verified:** `npm run check` (620 Node, 63 Worker tests). In the preview: 8 of 16 at first, Everything and None made, the choice remembered, the least string weight worked out when chosen, 1280 and 390 px, no console errors. The full report's pages drawn and looked at.
+
+## 6z.80 Run Predictor: the tool string in the Tool String Diagram's editor and sheet
+
+- **Editor:** the Run Predictor's tool string opens in the Tool String Diagram's editor (catalogue, sheet, part details, checks, undo). Utilities and the Run Predictor share one `DiagramWorkspace`. The friction rollers take off is set under the part. The rows are diagram rows, so a job's BHA or a Tool String Diagram comes over whole (type, connections, fishing necks); older predictions are read back with the type taken from the name.
+- **Report:** the tool string prints as the QAF14010 sheet, on a page of its own, drawn by the same code as the Tool String Diagram. It is marked draft, not verified or approved. It is in Summary and Standard. The report is made on the server from the saved prediction, because the part pictures are server-only (`reportParts.ts` holds the list of parts for the page).
+
+**Verified:** `npm run check` (622 Node, 64 Worker tests; one compares the sheet in the report line for line with the diagram's own PDF). In the preview: job BHA with its connections, weight change moving the pull, undo, rollers, save, report with the sheet; Utilities tool string project added, undone, saved, PDF made and deleted; 1440 and 390 px, no console errors, no sideways scroll.

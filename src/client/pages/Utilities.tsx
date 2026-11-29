@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { riyadhStamp } from '../../shared/dates';
-import { ArrowLeft, Copy, FileDown, FolderOpen, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Copy, FileDown, FolderOpen, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { FAMILY_OF, MAX_ROWS, diagramChecks, insertIndex, rowFromPart, type DiagramKind, type Part, type Row } from '../../shared/diagram';
+import { type DiagramKind, type Row } from '../../shared/diagram';
 import { EMPTY_FACTS, FACT_NUM, FACT_TEXT, UTIL_LABEL, UTIL_PATH, cleanFacts, type DiagramData, type UtilFacts, type UtilKind } from '../../shared/utilities';
 import { ApiError, api, apiRaw } from '../api';
 import { useMe } from '../auth';
 import { Banner, Button, Card, EmptyState, Field, PageTitle, Skeleton, cx, inputClass } from '../components/ui';
 import { Dialog } from './knowledge/common';
-import { Catalogue, RowEditor, Sheet, Totals, type JobFacts } from './Diagrams';
+import { DiagramWorkspace } from './DiagramWorkspace';
+import type { JobFacts } from './Diagrams';
 import type { WinchHost } from './WinchData';
 import { lazyRetry } from '../staleBuild';
 
@@ -214,38 +215,19 @@ function UtilityWinch({ project }: { project: Project }) {
 
 function UtilityDiagram({ kind, project }: { kind: Exclude<UtilKind, 'winch'>; project: Project }) {
   const dkind: DiagramKind = kind;
-  const family = FAMILY_OF[dkind];
-  const parts = useQuery({ queryKey: ['parts'], queryFn: () => api<Part[]>('/diagrams/parts'), staleTime: 5 * 60_000 });
   const start = project.data as Partial<DiagramData>;
   const [facts, setFacts] = useState<UtilFacts>(() => cleanFacts(start.facts));
   const [rows, setRows] = useState<Row[]>(() => (Array.isArray(start.rows) ? start.rows : []));
   const [run, setRun] = useState(() => Math.max(1, Number(start.run) || 1));
   const [rev, setRev] = useState(() => Math.max(0, Number(start.rev) || 0));
-  const [sel, setSel] = useState<number | null>(null);
-  const [history, setHistory] = useState<Row[][]>([]);
-  const [unit, setUnit] = useState<'ft' | 'm'>('ft');
   const [error, setError] = useState<string | null>(null);
   const [pdfNote, setPdfNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { note, save } = useAutosave(project);
   const canEdit = project.canEdit;
   const persist = (next: { facts?: UtilFacts; rows?: Row[]; run?: number }) => save({ facts: next.facts ?? facts, rows: next.rows ?? rows, run: next.run ?? run, rev });
-  const change = (next: Row[], keepSel?: number | null) => {
-    if (!canEdit) return;
-    setHistory((h) => [...h.slice(-49), rows]); setRows(next);
-    if (keepSel !== undefined) setSel(keepSel);
-    setError(null); persist({ rows: next });
-  };
-  const undo = () => { const prev = history[history.length - 1]; if (!prev) return; setHistory((h) => h.slice(0, -1)); setRows(prev); setSel(null); persist({ rows: prev }); };
-  const addPart = (r: Row, at?: number) => {
-    if (rows.length >= MAX_ROWS) { setError(`A diagram has at most ${MAX_ROWS} parts`); return; }
-    const i = at ?? insertIndex(rows, r.kind);
-    change([...rows.slice(0, i), r, ...rows.slice(i)], i);
-  };
-  const move = (i: number, by: number) => { const j = i + by; if (j < 0 || j >= rows.length) return; const n = [...rows]; [n[i], n[j]] = [n[j], n[i]]; change(n, j); };
+  const change = (next: Row[]) => { setRows(next); setError(null); persist({ rows: next }); };
   const setFact = (k: keyof UtilFacts, v: string | number | null) => { const next = { ...facts, [k]: v } as UtilFacts; setFacts(next); persist({ facts: next }); };
-  const well = { mpwhp_psi: facts.siwhp_psi, h2s_ppm: facts.h2s_ppm, min_id_in: facts.min_restriction_in, wire_in: facts.wire_in };
-  const checks = useMemo(() => diagramChecks(dkind, dkind === 'rigup' ? rows : null, dkind === 'toolstring' ? [rows] : [], well), [dkind, rows, well.mpwhp_psi, well.h2s_ppm, well.min_id_in, well.wire_in]); // eslint-disable-line react-hooks/exhaustive-deps
   const job: JobFacts = {
     client: facts.client, id: project.id, ticket_no: facts.ticket_no || null, drss_no: facts.drss_no || null, well: facts.well || null, field: facts.field || null, rig: facts.rig || null,
     unit_number: facts.unit_number || null, start_date: facts.date || null, sdm_username: null, sdm_name: null, siwhp_psi: facts.siwhp_psi, h2s_ppm: facts.h2s_ppm,
@@ -289,42 +271,15 @@ function UtilityDiagram({ kind, project }: { kind: Exclude<UtilKind, 'winch'>; p
         </div>
       </Card>
 
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-2">
-        <Button size="sm" variant="ghost" onClick={undo} disabled={!history.length || !canEdit}><Undo2 aria-hidden className="size-3.5" />Undo</Button>
-        <div role="group" aria-label="Units" className="flex rounded-md border border-border-strong p-0.5">
-          {(['ft', 'm'] as const).map((u) => <button key={u} aria-pressed={unit === u} onClick={() => setUnit(u)} className={cx('h-7 rounded px-2.5 text-xs font-semibold', unit === u ? 'bg-surface-3 text-text' : 'text-text-muted')}>{u}</button>)}
-        </div>
-        <span className="flex-1" />
-        <span role="status" className={cx('text-xs', note.ok ? 'text-text-muted' : 'text-danger')}>{note.text} · Rev {rev}</span>
-        <Button size="sm" onClick={() => makePdf('sheet')} loading={busy} disabled={!rows.length}><FileDown aria-hidden className="size-3.5" />PDF</Button>
-        <Button size="sm" variant="ghost" onClick={() => makePdf('data')} disabled={!rows.length || busy}>Data sheet PDF</Button>
-      </div>
       {error && <Banner tone="danger">{error}</Banner>}
       {pdfNote && <Banner tone="success">{pdfNote}</Banner>}
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[14rem_minmax(0,1fr)_18rem]">
-        <div className="order-2 xl:order-1">
-          <Catalogue family={family} parts={parts.data ?? []} loading={parts.isPending} canEdit={canEdit} well={well} onAdd={(p) => addPart(rowFromPart(p))} />
-        </div>
-        <div className="order-1 min-w-0 xl:order-2">
-          <Sheet kind={dkind} run={run} rows={rows} sel={sel} unit={unit} job={job} rev={rev} diagram={null} canEdit={canEdit}
-            onSelect={setSel} onMove={move} onChange={change} onDropPart={(pid, at) => { const pt = parts.data?.find((x) => x.id === pid); if (pt) addPart(rowFromPart(pt), at); }} />
-        </div>
-        <div className="order-3 space-y-4">
-          {sel != null && rows[sel] ? (
-            <RowEditor key={`${sel}`} family={family} row={rows[sel]} index={sel} canEdit={canEdit} onChange={(r) => change(rows.map((x, i) => (i === sel ? r : x)), sel)} onClose={() => setSel(null)} />
-          ) : <Totals kind={dkind} rows={rows} unit={unit} />}
-          <Card className="p-4">
-            <h2 className="label-caps mb-2 text-text-muted">Checks</h2>
-            <ul className="space-y-1.5">
-              {checks.map((c) => (
-                <li key={c.text} className={cx('grid grid-cols-[1rem_1fr] gap-2 rounded-md px-2.5 py-2 text-xs', c.level === 'ok' ? 'bg-success-subtle' : c.level === 'warning' ? 'bg-warning-subtle' : 'bg-danger-subtle')}>
-                  <span aria-hidden className={cx('font-bold', c.level === 'ok' ? 'text-success' : c.level === 'warning' ? 'text-warning' : 'text-danger')}>{c.level === 'ok' ? '✓' : c.level === 'warning' ? '!' : '✕'}</span>
-                  <span><span className="sr-only">{c.level === 'ok' ? 'Pass: ' : c.level === 'warning' ? 'Review: ' : 'Fix: '}</span>{c.text}<span className="mt-0.5 block text-text-subtle">{c.cite}</span></span>
-                </li>
-              ))}
-            </ul>
-          </Card>
+      <DiagramWorkspace kind={dkind} rows={rows} onRows={change} job={job} run={run} rev={rev} canEdit={canEdit}
+        end={<>
+          <span role="status" className={cx('text-xs', note.ok ? 'text-text-muted' : 'text-danger')}>{note.text} · Rev {rev}</span>
+          <Button size="sm" onClick={() => makePdf('sheet')} loading={busy} disabled={!rows.length}><FileDown aria-hidden className="size-3.5" />PDF</Button>
+          <Button size="sm" variant="ghost" onClick={() => makePdf('data')} disabled={!rows.length || busy}>Data sheet PDF</Button>
+        </>}
+        side={() => <>
           {(files.data?.files.length ?? 0) > 0 && (
             <Card className="p-4">
               <h2 className="label-caps mb-2 text-text-muted">PDFs made</h2>
@@ -333,8 +288,7 @@ function UtilityDiagram({ kind, project }: { kind: Exclude<UtilKind, 'winch'>; p
               </ul>
             </Card>
           )}
-        </div>
-      </div>
+        </>} />
     </div>
   );
 }

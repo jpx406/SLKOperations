@@ -1,9 +1,20 @@
 // A run prediction as the app keeps it (6z.78): units of the app (ft, lb, in, pcf, psi), turned into the engine's metric
 // input here, with the checks around it. A prediction keeps its own copy of the well, wire and string, so a later change
 // to any of them does not change what was predicted.
+import { MAX_ROWS, PART_KINDS, type PartKind, type Row } from '../diagram';
 import { calculate, defaultOperationInputs, specialCalc } from './engine';
 import type { RunPredictorInput, RunPredictorResult, SpecialCalc } from './types';
 import { FT, LB, ftToM, kgToLb, kgKmToLbKft, lbKftToKgKm, lbToKg, mToFt, pcfToKgm3, steelWireDefaults, stretchImpToSi, stretchSiToImp, whpForceKgf } from './units';
+
+/* ------------------------------------------------------------------ small readers */
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown, n = 120) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+const num = (v: unknown): number | null => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const between = (v: unknown, lo: number, hi: number): number | null => { const n = num(v); return n === null ? null : Math.min(hi, Math.max(lo, n)); };
+const or = (v: number | null, d: number) => (v === null ? d : v);
+const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 
 export const ENGINE_VERSION = '0.9.1';
 export const DEFAULT_LIMIT_PCT = 50;
@@ -12,7 +23,22 @@ export interface SurveyRow { md_ft: number; inc_deg: number; azi_deg: number }
 export interface GeometryRow { top_ft: number; length_ft: number; desc: string; id_in: number | null }
 export interface FluidRow { top_ft: number; bottom_ft: number; name: string; density_pcf: number }
 export interface WellData { depth_ref: 'top' | 'bottom'; survey: SurveyRow[]; geometry: GeometryRow[]; fluids: FluidRow[] }
-export interface RunTool { name: string; length_ft: number | null; od_in: number | null; weight_lb: number | null; rollers_pct: number }
+/** A part of the string: a Tool String Diagram row (6z.80), and the friction its rollers take off. */
+export interface RunTool extends Row { rollers_pct: number }
+const KIND_WORDS: [RegExp, PartKind][] = [[/rope ?socket|cable ?head/i, 'rope_socket'], [/roller/i, 'roller_stem'], [/stem|weight bar|sinker/i, 'stem'], [/knuckle/i, 'knuckle'], [/swivel/i, 'swivel'], [/accelerator/i, 'accelerator'], [/tubular jar/i, 'jar_tubular'],
+  [/hyd\w* jar/i, 'jar_hyd'], [/spring jar/i, 'jar_spring'], [/jar/i, 'jar_mech'], [/cross ?over|x-?over/i, 'tool_crossover'], [/gauge cutter/i, 'gauge_cutter'], [/pulling|running|shifting|\bgs\b|\bjdc\b/i, 'pulling_tool'], [/impression|\blib\b/i, 'impression_block'],
+  [/blind box/i, 'blind_box'], [/bailer/i, 'bailer'], [/finder|grab/i, 'wire_finder'], [/plug|prong/i, 'plug_prong']];
+/** The part type of a name, for strings kept before they were diagram rows. */
+export const kindOfName = (name: string): PartKind => KIND_WORDS.find(([re]) => re.test(name))?.[1] ?? 'service_tool';
+/** A string part read back, from a diagram row, a Preparation toolstring part or an older prediction. */
+export function toTool(v: unknown): RunTool {
+  const t = obj(v), name = str(t.name, 80) || str(t.component, 80) || 'Part', k = t.kind as PartKind;
+  return {
+    part_id: str(t.part_id, 40) || null, kind: PART_KINDS[k]?.family === 'tool' ? k : kindOfName(name), name, rating_psi: null, service: null,
+    id_in: between(t.id_in, 0, 12), od_in: between(t.od_in, 0, 12), fn_in: between(t.fn_in, 0, 12), fn_lower_in: between(t.fn_lower_in, 0, 12), top_conn: str(t.top_conn, 60) || null, bottom_conn: str(t.bottom_conn, 60) || null,
+    length_ft: between(t.length_ft, 0, 60), weight_lb: between(t.weight_lb, 0, 5000), stroke_ft: between(t.stroke_ft, 0, 60), rams: null, rollers_pct: or(between(t.rollers_pct, 0, 100), 0),
+  };
+}
 export interface RunWire {
   serial: string; grade: string; dia_in: number | null; mbl_lb: number | null; limit_pct: number;
   /** null: worked out for solid steel wire (never for braided line, where it has to be typed). */
@@ -39,15 +65,6 @@ export const emptyRun = (): RunData => ({
 });
 
 /* ------------------------------------------------------------------ reading saved or uploaded data */
-type Obj = Record<string, unknown>;
-const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
-const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const str = (v: unknown, n = 120) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
-const num = (v: unknown): number | null => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
-const between = (v: unknown, lo: number, hi: number): number | null => { const n = num(v); return n === null ? null : Math.min(hi, Math.max(lo, n)); };
-const or = (v: number | null, d: number) => (v === null ? d : v);
-const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
-
 export const MAX_STATIONS = 2000;
 /** Puts a survey in order: by depth, one row a depth, from 0. Returns what is wrong with it, if anything. */
 export function cleanSurvey(v: unknown): { survey: SurveyRow[] } | { error: string } {
@@ -97,7 +114,7 @@ export function cleanRun(v: unknown): { data: RunData } | { error: string } {
   const o = obj(v), w = cleanWell(o.well);
   if ('error' in w) return w;
   const f = obj(o.facts), wire = obj(o.wire), op = obj(o.op), fr = obj(o.friction);
-  if (arr(o.tools).length > 40) return { error: 'A string has at most 40 parts' };
+  if (arr(o.tools).length > MAX_ROWS) return { error: `A string has at most ${MAX_ROWS} parts` };
   const facts = { ...EMPTY_FACTS };
   for (const k of Object.keys(facts) as (keyof RunFacts)[]) facts[k] = str(f[k], k === 'comments' ? 500 : 120);
   const D = emptyRun();
@@ -105,7 +122,7 @@ export function cleanRun(v: unknown): { data: RunData } | { error: string } {
     facts, job_id: str(o.job_id, 60) || null, run_no: between(o.run_no, 1, 99), well_id: str(o.well_id, 60) || null, well_source: str(o.well_source, 200), well: w.well,
     wire: { serial: str(wire.serial, 80), grade: str(wire.grade, 80), dia_in: between(wire.dia_in, 0.02, 1), mbl_lb: between(wire.mbl_lb, 1, 100000), limit_pct: or(between(wire.limit_pct, 10, 90), DEFAULT_LIMIT_PCT),
       weight_lb_kft: between(wire.weight_lb_kft, 1, 2000), stretch_ft_kft_klb: between(wire.stretch_ft_kft_klb, 0.01, 100), braided: wire.braided === true },
-    tools: arr(o.tools).map((t0) => { const t = obj(t0); return { name: str(t.name, 80), length_ft: between(t.length_ft, 0, 200), od_in: between(t.od_in, 0, 20), weight_lb: between(t.weight_lb, 0, 5000), rollers_pct: or(between(t.rollers_pct, 0, 100), 0) }; }),
+    tools: arr(o.tools).map(toTool),
     op: { siwhp_psi: between(op.siwhp_psi, 0, 30000), sbf_rih_lb: or(between(op.sbf_rih_lb, 0, 2000), D.op.sbf_rih_lb), sbf_pooh_lb: or(between(op.sbf_pooh_lb, 0, 2000), D.op.sbf_pooh_lb),
       max_depth_ft: between(op.max_depth_ft, 1, 60000), wp_low_lb: between(op.wp_low_lb, 0, 20000), wp_high_lb: between(op.wp_high_lb, 0, 20000),
       mu_band_pct: or(between(op.mu_band_pct, 0, 50), 10), rho_band_pct: or(between(op.rho_band_pct, 0, 50), 5), tool_margin_lb: or(between(op.tool_margin_lb, 0, 2000), D.op.tool_margin_lb) },
@@ -232,6 +249,11 @@ export function runWarnings(d: RunData, k: RunKpis): RunWarning[] {
   for (const g of d.well.geometry) if (g.id_in && od >= g.id_in && g.top_ft < k.max_depth_ft) add('danger', `The largest tool OD (${od} in) does not pass ${g.desc || 'the bore'} of ${g.id_in} in at ${whole(g.top_ft)} ft`);
   if (d.op.wp_low_lb && k.max_head_pooh_lb > d.op.wp_low_lb) add('warning', `The pull at the cable head reaches ${whole(k.max_head_pooh_lb)} lb, over the weak point low of ${whole(d.op.wp_low_lb)} lb`);
   return out;
+}
+/** The smallest bore on the way to the depth of the run. */
+export function smallestBore(d: RunData): number | null {
+  const depth = d.op.max_depth_ft ?? Infinity, ids = d.well.geometry.filter((g) => g.id_in && g.top_ft < depth).map((g) => g.id_in!);
+  return ids.length ? Math.min(...ids) : null;
 }
 /** What was assumed, always shown next to the answer. */
 export function runNotes(d: RunData): string[] {

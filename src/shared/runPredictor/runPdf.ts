@@ -1,49 +1,18 @@
 // The run prediction as a PDF (6z.78; the parts to include are chosen, 6z.79). The job, the answer, its warnings, what was
-// assumed and the planning-aid notice are in every report, so a stop can't be left out.
+// assumed and the planning-aid notice are in every report, so a stop can't be left out. The tool string is the Tool String
+// Diagram's own sheet (6z.80). Server only: the sheet holds the part pictures.
 import { PdfDoc, textWidth } from '../pdf';
-import { ENGINE_VERSION, surveyColumns, wireDefaults, workingLimitLb, type RunAnswer, type RunData, type RunSpecial } from './runData';
+import { diagramChecks } from '../diagram';
+import { diagramPage } from '../diagramPdf';
+import { DEFAULT_PARTS, NOT_VALIDATED, type ReportPart } from './reportParts';
+import { ENGINE_VERSION, smallestBore, surveyColumns, wireDefaults, workingLimitLb, type RunAnswer, type RunData, type RunSpecial } from './runData';
 import { kgToLb, mToFt } from './units';
 
 type C = [number, number, number];
-const GREEN: C = [0.1, 0.36, 0.25], RED: C = [0.75, 0.15, 0.15], BLUE: C = [0.12, 0.35, 0.7], AMBER: C = [0.6, 0.42, 0], GREY: C = [0.4, 0.4, 0.4], BAND: C = [0.95, 0.9, 0.75], STEEL: C = [0.72, 0.75, 0.78];
+const GREEN: C = [0.1, 0.36, 0.25], RED: C = [0.75, 0.15, 0.15], BLUE: C = [0.12, 0.35, 0.7], AMBER: C = [0.6, 0.42, 0], GREY: C = [0.4, 0.4, 0.4], BAND: C = [0.95, 0.9, 0.75];
 const whole = (n: number) => Math.round(n).toLocaleString('en-US');
-export const NOT_VALIDATED = 'Planning aid. The calculation has been compared with one SmartOffice run only, not with field jobs. It does not replace the job program or the operator’s judgement.';
 
-/** The parts of the report that can be chosen, in the order they print. */
-export const REPORT_PARTS = [
-  { key: 'special', group: 'Answer', label: 'Least string weight and weak point' },
-  { key: 'tension_chart', group: 'Charts', label: 'Tension chart' },
-  { key: 'head_chart', group: 'Charts', label: 'Cable head tension chart' },
-  { key: 'stretch_chart', group: 'Charts', label: 'Stretch chart' },
-  { key: 'path', group: 'Charts', label: 'Well path drawing' },
-  { key: 'string_drawing', group: 'Charts', label: 'Tool string drawing' },
-  { key: 'operation', group: 'Inputs', label: 'Operation inputs' },
-  { key: 'wire', group: 'Inputs', label: 'Wire' },
-  { key: 'friction', group: 'Inputs', label: 'Friction' },
-  { key: 'string', group: 'Inputs', label: 'Tool string data' },
-  { key: 'casing', group: 'Inputs', label: 'Casing and tubing' },
-  { key: 'fluids', group: 'Inputs', label: 'Fluids' },
-  { key: 'survey', group: 'Inputs', label: 'Well survey data' },
-  { key: 'tension_data', group: 'Tables', label: 'Tension data' },
-  { key: 'head_data', group: 'Tables', label: 'Cable head tension data' },
-  { key: 'stretch_data', group: 'Tables', label: 'Stretch data' },
-] as const;
-export type ReportPart = (typeof REPORT_PARTS)[number]['key'];
-export const ALL_PARTS: ReportPart[] = REPORT_PARTS.map((p) => p.key);
-/** What is ticked the first time: as the report was before the choice. */
-export const DEFAULT_PARTS: ReportPart[] = ['tension_chart', 'operation', 'wire', 'friction', 'string', 'casing', 'fluids', 'tension_data'];
-export const SUMMARY_PARTS: ReportPart[] = ['tension_chart', 'operation', 'wire', 'string'];
-/** A remembered choice read back: known parts only, in order; null when there is none to use. */
-export function readParts(v: unknown): ReportPart[] | null {
-  if (!Array.isArray(v)) return null;
-  return ALL_PARTS.filter((k) => v.includes(k));
-}
-/** The chosen parts this prediction has nothing to print for. */
-export function emptyParts(d: RunData): ReportPart[] {
-  return [...(d.well.geometry.length ? [] : ['casing' as const]), ...(d.well.fluids.length ? [] : ['fluids' as const])];
-}
-
-export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; special: RunSpecial | null; saved: string; by: string; parts?: readonly ReportPart[] }): Uint8Array {
+export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; special: RunSpecial | null; saved: string; savedAt: string; by: string; parts?: readonly ReportPart[] }): Uint8Array {
   const { data: d, answer: a } = o, k = a.kpis!, rows = a.result!.rows, lim = a.result!.limits;
   const on = new Set<ReportPart>(o.parts ?? DEFAULT_PARTS), depth = k.max_depth_ft || 1;
   const p = new PdfDoc(), L = p.margin, W = p.width - 2 * L;
@@ -120,23 +89,6 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
     }
     p.y = top - H - 6;
   }
-  if (on.has('string_drawing') && d.tools.length) {
-    // each part to its own share of the length, the OD to scale across; short parts keep a line's height for their label
-    const total = d.tools.reduce((t, x) => t + (x.length_ft ?? 0), 0) || 1, od = Math.max(0.1, ...d.tools.map((t) => t.od_in ?? 0));
-    const hs = d.tools.map((t) => Math.max(13, ((t.length_ft ?? 0) / total) * 260)); let i = 0;
-    const cx = L + 50;
-    head('Tool string (length and OD to scale; short parts drawn taller)', Math.min(300, hs.reduce((x, y) => x + y, 0)) + 10);
-    p.y -= 10; p.stroke(cx, p.y, cx, p.y - 8, GREY, 0.8); p.y -= 8;
-    for (const t of d.tools) {
-      const h = hs[i++]; if (p.y - h < p.margin + 24) { p.addPage(); p.y -= 6; }
-      const w = Math.max(6, ((t.od_in ?? od / 2) / od) * 60);
-      p.poly([[cx - w / 2, p.y], [cx + w / 2, p.y], [cx + w / 2, p.y - h], [cx - w / 2, p.y - h]], STEEL);
-      p.text(cx + 45, p.y - h / 2 - 3, `${t.name}   ${t.od_in ?? '-'} in OD   ${t.length_ft ?? '-'} ft   ${t.weight_lb ?? '-'} lb`, { size: 8 });
-      p.y -= h;
-    }
-    p.y -= 4; p.need(14); p.y -= 8; p.text(cx + 45, p.y, `Total ${total.toFixed(1)} ft, ${d.tools.reduce((x, t) => x + (t.weight_lb ?? 0), 0).toFixed(1)} lb, largest OD ${od} in`, { size: 8, bold: true });
-  }
-
   // ---- inputs
   const def = wireDefaults(d.wire);
   if (on.has('operation')) {
@@ -162,5 +114,17 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
   if (on.has('tension_data')) table('Tension at surface (lb)', ['Depth ft', 'Running in', 'Pulling out', 'Out, low', 'Out, high'], five, rows.map((q, i) => [dep(q), lb(q.rih), lb(q.pooh), lim ? lb(lim[i].poohLo) : '-', lim ? lb(lim[i].poohHi) : '-']));
   if (on.has('head_data')) table('Tension at the cable head (lb)', ['Depth ft', 'Running in', 'Pulling out'], three, rows.map((q) => [dep(q), lb(q.rihHead), lb(q.poohHead)]));
   if (on.has('stretch_data')) table('Wire stretch (ft)', ['Depth ft', 'Running in', 'Pulling out'], three, rows.map((q) => [dep(q), mToFt(q.stRih).toFixed(2), mToFt(q.stPooh).toFixed(2)]));
+  // ---- the tool string sheet, the same as the Tool String Diagram prints, on a page of its own
+  if (on.has('string_drawing') && d.tools.length) {
+    const bore = smallestBore(d);
+    p.addPage();
+    diagramPage(p, {
+      style: 'sheet', kind: 'toolstring', run_no: d.run_no ?? 1, rev: 0, status: 'draft', rows: d.tools,
+      checks: diagramChecks('toolstring', null, [d.tools], { mpwhp_psi: d.op.siwhp_psi, h2s_ppm: null, min_id_in: bore, wire_in: d.wire.dia_in }),
+      job: { client: f.client, well: f.well || null, field: f.field || null, rig: f.rig || null, unit_number: f.unit_number || null, date: f.date || null, ticket_no: f.ticket_no || null, drss_no: f.drss_no || null },
+      facts: { siwhp_psi: d.op.siwhp_psi, h2s_ppm: null, min_restriction_in: bore, wire_in: d.wire.dia_in, md_ft: k.max_depth_ft, tvd_ft: null },
+      prepared: f.prepared_by ? { by: f.prepared_by, at: o.savedAt } : null, verified: null, reviewed: null,
+    });
+  }
   return p.bytes(`Run prediction · ${o.name} · engine ${ENGINE_VERSION} · planning aid`);
 }
