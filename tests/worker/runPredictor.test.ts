@@ -83,6 +83,30 @@ describe('predictions', () => {
   });
 });
 
+describe('defaults', () => {
+  const put = (cookie: string, scope: string, data: unknown) => call(t, 'PUT', '/run-predictor/defaults', { cookie, body: { scope, data } });
+  it('a person’s own come before everyone’s, for new predictions only', async () => {
+    const mk = async () => ((await call(t, 'GET', `/run-predictor/${(await call(t, 'POST', '/run-predictor', { cookie: sup, body: { name: 'D' } })).json.id}`, { cookie: sup })).json as unknown as Saved).data as unknown as { op: { sbf_rih_lb: number; ecc: number }; friction: { wire: number } };
+    expect((await mk()).op.sbf_rih_lb).toBe(44);
+    expect((await put(sup, 'everyone', { op: { sbf_rih_lb: 60, siwhp_psi: 9999 }, friction: { wire: 0.2 } })).status).toBe(200);
+    expect(await mk()).toMatchObject({ op: { sbf_rih_lb: 60, siwhp_psi: null }, friction: { wire: 0.2 } });
+    expect((await put(sup, 'mine', { op: { sbf_rih_lb: 70, ecc: 5 } })).status).toBe(200);
+    expect((await mk()).op).toMatchObject({ sbf_rih_lb: 70, ecc: 1 });
+    expect((await call(t, 'GET', '/run-predictor/defaults', { cookie: sup })).json).toMatchObject({ mine: { op: { sbf_rih_lb: 70 } }, everyone: { op: { sbf_rih_lb: 60 } } });
+    expect((await put(sup, 'mine', null)).status).toBe(200);
+    expect((await mk()).op.sbf_rih_lb).toBe(60);
+    expect((await put(sup, 'everyone', null)).status).toBe(200);
+    expect((await mk()).op.sbf_rih_lb).toBe(44);
+    expect(JSON.stringify(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'run_defaults'`))).toContain('for everyone in');
+  });
+  it('need the Utilities right, and are kept to the country', async () => {
+    expect((await put(viewer, 'mine', {})).status).toBe(403); expect((await put(sup, 'nobody', {})).status).toBe(400);
+    await put(sup, 'everyone', { op: { sbf_rih_lb: 61 } });
+    expect((await call(t, 'GET', '/run-predictor/defaults', { cookie: abroad })).json).toMatchObject({ everyone: null });
+    await put(sup, 'everyone', null);
+  });
+});
+
 describe('Well Data', () => {
   it('has one record a well, whatever the capitals', async () => {
     const r = await call(t, 'POST', '/run-predictor/wells', { cookie: sup, body: { name: 'ABQ-1', data: well } });

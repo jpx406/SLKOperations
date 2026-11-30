@@ -101,6 +101,27 @@ function ImportSurvey({ onDone, onClose }: { onDone: (s: SurveyRow[], note: stri
   );
 }
 
+/** The fluids by depth. Viscosity, the factor on friction pressure and the gas gravity can stay blank. */
+export function FluidTable({ fluids, unit, td, canEdit, onChange }: { fluids: FluidRow[]; unit: 'ft' | 'm'; td: number; canEdit: boolean; onChange: (f: FluidRow[]) => void }) {
+  const k = unit === 'm' ? FT : 1, show = (ft: number) => Math.round(ft * k * 100) / 100, read = (v: number) => v / k, th = 'px-2 py-1.5 text-left font-mono text-label font-semibold uppercase text-text-muted';
+  return <div>
+    {fluids.length > 0 && <div className="overflow-x-auto rounded-md border border-border"><table className="w-full min-w-[50rem] text-xs">
+      <thead className="bg-surface-2"><tr>{['Fluid', `Top ${unit}`, `Bottom ${unit}`, 'Density pcf', 'Viscosity cp', 'Friction factor', 'Gas gravity', ''].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}</tr></thead>
+      <tbody>{fluids.map((f, i) => { const set = (p: Partial<FluidRow>) => onChange(fluids.map((r, j) => (j === i ? { ...r, ...p } : r))); return (
+        <tr key={i} className="border-t border-border">
+          <td className="p-1"><input aria-label={`Fluid ${i + 1}`} disabled={!canEdit} className={cell} value={f.name} placeholder="e.g. Brine" onChange={(e) => set({ name: e.target.value })} /></td>
+          <td className="p-1"><NumCell label={`Fluid ${i + 1} top`} disabled={!canEdit} value={show(f.top_ft)} onSave={(v) => set({ top_ft: read(v ?? 0) })} /></td>
+          <td className="p-1"><NumCell label={`Fluid ${i + 1} bottom`} disabled={!canEdit} value={show(f.bottom_ft)} onSave={(v) => set({ bottom_ft: read(v ?? 0) })} /></td>
+          <td className="p-1"><NumCell label={`Fluid ${i + 1} density`} disabled={!canEdit} value={f.density_pcf} onSave={(v) => set({ density_pcf: v ?? 0 })} /></td>
+          <td className="p-1"><NumCell label={`Fluid ${i + 1} viscosity`} disabled={!canEdit} value={f.visc_cp ?? null} onSave={(v) => set({ visc_cp: v ?? undefined })} /></td>
+          <td className="p-1"><NumCell label={`Fluid ${i + 1} friction factor`} disabled={!canEdit} value={f.factor ?? null} onSave={(v) => set({ factor: v ?? undefined })} /></td>
+          <td className="p-1"><NumCell label={`Fluid ${i + 1} gas gravity`} disabled={!canEdit} value={f.gas_sg ?? null} onSave={(v) => set({ gas_sg: v ?? undefined })} /></td>
+          <td className="px-1 text-right">{canEdit && <Button size="sm" variant="ghost" aria-label={`Remove fluid ${i + 1}`} onClick={() => onChange(fluids.filter((_, j) => j !== i))}><Trash2 aria-hidden className="size-3.5" /></Button>}</td>
+        </tr>); })}</tbody></table></div>}
+    {canEdit && <Button size="sm" variant="ghost" onClick={() => { const l = fluids[fluids.length - 1]; onChange([...fluids, { top_ft: l?.bottom_ft ?? 0, bottom_ft: Math.max(td, (l?.bottom_ft ?? 0) + 100), name: '', density_pcf: 62.4 }]); }}><Plus aria-hidden className="size-4" />Row</Button>}
+  </div>;
+}
+
 /** Survey, casing and tubing, fluids. `onChange` gets every change; nothing is saved here. */
 export function WellForm({ well, onChange, canEdit }: { well: WellData; onChange: (w: WellData) => void; canEdit: boolean }) {
   const uid = useId();
@@ -162,18 +183,8 @@ export function WellForm({ well, onChange, canEdit }: { well: WellData; onChange
       </section>
 
       <section aria-labelledby={`${uid}-f`}>
-        <div className="mb-2 flex items-center gap-2"><h3 id={`${uid}-f`} className="text-sm font-semibold">Fluids <span className="font-normal text-text-subtle">none means gas; density 0 is gas</span></h3><span className="flex-1" />
-          {canEdit && <Button size="sm" variant="ghost" onClick={() => { const l = well.fluids[well.fluids.length - 1]; onChange({ ...well, fluids: [...well.fluids, { top_ft: l?.bottom_ft ?? 0, bottom_ft: Math.max(t.td_ft ?? 1000, (l?.bottom_ft ?? 0) + 100), name: '', density_pcf: 62.4 }] }); }}><Plus aria-hidden className="size-4" />Row</Button>}</div>
-        {well.fluids.length > 0 && <div className="overflow-x-auto rounded-md border border-border"><table className="w-full min-w-[34rem] text-xs">
-          <thead className="bg-surface-2"><tr>{['Fluid', `Top ${unit}`, `Bottom ${unit}`, 'Density pcf', ''].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}</tr></thead>
-          <tbody>{well.fluids.map((f, i) => { const set = (p: Partial<FluidRow>) => onChange({ ...well, fluids: rowsOf(well.fluids, i, p) }); return (
-            <tr key={i} className="border-t border-border">
-              <td className="p-1"><input aria-label={`Fluid ${i + 1}`} disabled={!canEdit} className={cell} value={f.name} placeholder="e.g. Brine" onChange={(e) => set({ name: e.target.value })} /></td>
-              <td className="p-1"><NumCell label={`Fluid ${i + 1} top`} disabled={!canEdit} value={show(f.top_ft)} onSave={(v) => set({ top_ft: read(v ?? 0) })} /></td>
-              <td className="p-1"><NumCell label={`Fluid ${i + 1} bottom`} disabled={!canEdit} value={show(f.bottom_ft)} onSave={(v) => set({ bottom_ft: read(v ?? 0) })} /></td>
-              <td className="p-1"><NumCell label={`Fluid ${i + 1} density`} disabled={!canEdit} value={f.density_pcf} onSave={(v) => set({ density_pcf: v ?? 0 })} /></td>
-              <td className="px-1 text-right">{del(`Remove fluid ${i + 1}`, () => onChange({ ...well, fluids: well.fluids.filter((_, j) => j !== i) }))}</td>
-            </tr>); })}</tbody></table></div>}
+        <h3 id={`${uid}-f`} className="mb-2 text-sm font-semibold">Fluids <span className="font-normal text-text-subtle">none means gas; density 0 is gas</span></h3>
+        <FluidTable fluids={well.fluids} unit={unit} td={t.td_ft ?? 1000} canEdit={canEdit} onChange={(fluids) => onChange({ ...well, fluids })} />
       </section>
       <Field id={`${uid}-ref`} label="The depth is to the"><select id={`${uid}-ref`} className={cx(inputClass, 'max-w-xs')} disabled={!canEdit} value={well.depth_ref} onChange={(e) => onChange({ ...well, depth_ref: e.target.value === 'top' ? 'top' : 'bottom' })}><option value="bottom">Bottom of the tool string</option><option value="top">Top of the tool string</option></select></Field>
       {importing && <ImportSurvey onClose={() => setImporting(false)} onDone={(s, n) => { setImporting(false); setS(s); setNote(n); }} />}

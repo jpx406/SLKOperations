@@ -20,8 +20,9 @@ export interface FluidSection {
   bottom: number;         // m
   type: 'natural gas' | 'nitrogen' | 'water' | 'brine' | 'oil' | string;
   rho: number;            // kg/m3, 0 for gas at low pressure
-  flowRih?: number;       // m3/h, recorded only (not modelled in v1)
-  flowPooh?: number;
+  visc?: number;          // Pa·s, its own (else the operation's)
+  factor?: number;        // on the friction pressure of the flow, 1 when left out
+  sg?: number;            // gas gravity: density worked out from pressure and temperature when op.gas is on
 }
 
 export interface Well {
@@ -31,6 +32,7 @@ export interface Well {
   survey: SurveyStation[];               // sorted by md, first station md 0
   geometry: GeometryItem[];
   sections: FluidSection[];
+  sectionsOut?: FluidSection[];          // pulling out, when not the same
 }
 
 export interface Wire {
@@ -54,6 +56,7 @@ export interface Tool {
   rollers?: boolean;
   rollersPct?: number;    // % friction reduction when rollers are fitted
   knuckle?: boolean;
+  side?: number;          // kgf pushing it to the wall besides its weight
   color?: string;
 }
 
@@ -76,6 +79,17 @@ export interface OperationInputs {
   visc?: number;                           // fluid viscosity, Pa·s
   tractor?: number;                        // kgf, pulls the string in
   sol?: number;                            // kgf, safe operating load at surface (0: not worked out)
+  ecc?: number;                            // 0 in the middle of the bore, 1 against the wall
+  rough?: number;                          // m, wire and pipe
+  forceIn?: number; forceOut?: number;     // kgf on the end of the string, + down
+  stretchEff?: boolean;                    // stretch by the effective tension, not the true one
+  slack?: number;                          // kgf: at this tension the wire counts as slack
+  wpFactor?: number;                       // share of the weak point that may be used
+  topDepth?: number;                       // m: the answer starts here
+  stepMax?: number;                        // m between depths, 25 when left out
+  fine?: { from: number; to: number; step: number } | null;   // m
+  sideFrom?: number; sideTo?: number;      // m: where the side force on a part acts
+  gas?: boolean;
   profile?: ProfileRow[];                  // conditions that change with depth, in place of the figures above
   useWp: boolean;
   maxDepth: number;                        // m, 0 = well TD
@@ -88,6 +102,7 @@ export interface Friction {
   wire?: number;
   out?: number; wireOut?: number; // pulling out (the same as in when left out)
   factor: number;                 // overwrite factor applied to everything
+  sections?: { to: number; in: number; out: number }[];   // m: by depth, from the row above down
   tool: Record<string, number>;   // per tool name
 }
 
@@ -140,5 +155,5 @@ export interface SpecialCalc {
 }
 
 /** Forces on the string (head) and along the wire, kgf: + down the hole. */
-export interface Forces { weight: number; friction: number; fluid: number; tractor: number; wireWeight: number; wireFriction: number; wireFluid: number }
+export interface Forces { weight: number; friction: number; fluid: number; tractor: number; end: number; wireWeight: number; wireFriction: number; wireFluid: number }
 export interface WirePoint { md: number; tIn: number; tOut: number; nIn: number; nOut: number; pIn: number; pOut: number; vIn: number; vOut: number }   // m, kgf, kgf per m, Pa, m/s

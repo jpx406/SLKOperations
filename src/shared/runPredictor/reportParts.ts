@@ -12,6 +12,9 @@ export const REPORT_PARTS = [
   { key: 'special', group: 'Results', label: 'Least string weight and weak point window' },
   { key: 'string_drawing', group: 'Results', label: 'Tool string diagram (QAF14010 sheet)' },
   { key: 'weak', group: 'Results', label: 'Contingencies: pulling the weak point' },
+  { key: 'jars', group: 'Results', label: 'Jar activation' },
+  { key: 'limits', group: 'Results', label: 'Deepest point, weak point, speed, pump rate, curves' },
+  { key: 'read', group: 'Results', label: 'A weight read at surface' },
   { key: 'tension_chart', group: 'Graphs', label: 'Surface weight, with the limits' },
   { key: 'head_chart', group: 'Graphs', label: 'Cable head tension' },
   { key: 'stretch_chart', group: 'Graphs', label: 'Stretch and tractor pull' },
@@ -20,8 +23,11 @@ export const REPORT_PARTS = [
   { key: 'flow_chart', group: 'Graphs', label: 'Fluid speed' },
   { key: 'overpull_chart', group: 'Graphs', label: 'Lowest tension and overpull' },
   { key: 'path', group: 'Graphs', label: 'Well path drawing' },
+  { key: 'sens', group: 'Graphs', label: 'Sensitivity' },
+  { key: 'field', group: 'Graphs', label: 'Weights of a real run' },
   { key: 'notes', group: 'Winch', label: 'Winch operator’s notes' },
   { key: 'operation', group: 'Input data', label: 'Operation' },
+  { key: 'options', group: 'Input data', label: 'Limits and how it is worked out' },
   { key: 'wire', group: 'Input data', label: 'Wire' },
   { key: 'friction', group: 'Input data', label: 'Friction' },
   { key: 'string', group: 'Input data', label: 'Tool string table, with rollers' },
@@ -49,5 +55,9 @@ export function emptyParts(d: RunData): ReportPart[] {
   if (!d.well.geometry.length) out.push('casing');
   if (!d.well.fluids.length) out.push('fluids');
   if (!o.profile.length && (o.temp_surface_f === null || o.temp_bottom_f === null)) out.push('conditions');
+  if (!d.tools.some((t) => t.jar_low_lb)) out.push('jars');
+  if (o.read_lb === null) out.push('read');
+  if (!d.sens) out.push('sens');
+  if (!d.field) out.push('field');
   return out;
 }

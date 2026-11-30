@@ -16,6 +16,7 @@ import { SearchSelect } from '../components/SearchSelect';
 import { Banner, Button, Card, EmptyState, Field, PageTitle, Skeleton, cx, inputClass } from '../components/ui';
 import { DiagramWorkspace } from './DiagramWorkspace';
 import type { JobFacts } from './Diagrams';
+import { DefaultsDialog, ExtraTab, FieldTab, MoreInputs, SensitivityTab, fieldLine } from './RunExtras';
 import { NumCell, WellForm, WellPath } from './WellData';
 
 // Run Predictor (6z.78): the wire tension running in and pulling out, worked out in the page as the inputs change and
@@ -111,12 +112,12 @@ export function RunEditor() {
   return <Editor key={q.data.updated_at} run={q.data} />;
 }
 
-type Tab = 'tension' | 'head' | 'stretch' | 'checks' | 'notes' | 'path' | 'table';
-const TABS: [Tab, string][] = [['tension', 'Tension'], ['head', 'Cable head'], ['stretch', 'Stretch'], ['checks', 'Checks'], ['notes', 'Winch notes'], ['path', 'Well path'], ['table', 'Table']];
+type Tab = 'tension' | 'head' | 'stretch' | 'checks' | 'notes' | 'extra' | 'sens' | 'field' | 'path' | 'table';
+const TABS: [Tab, string][] = [['tension', 'Tension'], ['head', 'Cable head'], ['stretch', 'Stretch'], ['checks', 'Checks'], ['notes', 'Winch notes'], ['extra', 'Jars and limits'], ['sens', 'Sensitivity'], ['field', 'Real weights'], ['path', 'Well path'], ['table', 'Table']];
 
 function Editor({ run }: { run: RunReply }) {
   const qc = useQueryClient();
-  const [d, setD] = useState(run.data), [name, setName] = useState(run.name), [tab, setTab] = useState<Tab>('tension'), [open, setOpen] = useState<'' | 'well' | 'job' | 'report' | 'profile'>('');
+  const [d, setD] = useState(run.data), [name, setName] = useState(run.name), [tab, setTab] = useState<Tab>('tension'), [open, setOpen] = useState<'' | 'well' | 'job' | 'report' | 'profile' | 'more' | 'defaults'>('');
   const [view, setView] = useState<'run' | 'string'>('run'), [metric, setMetric] = useState(false), [ref, setRef] = useState<{ name: string; rows: RprRecord[] } | null>(null), [special, setSpecial] = useState<{ for: RunData; s: RunSpecial } | null>(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const canEdit = run.canEdit, set = (p: Partial<RunData>) => { setMsg(null); setD((x) => ({ ...x, ...p })); };
   const shown = useDeferredValue(d);
@@ -183,7 +184,7 @@ function Editor({ run }: { run: RunReply }) {
               {tab === 'tension' && <label className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-text-muted focus-within:outline-2 focus-within:outline-focus hover:bg-surface-2"><FileUp aria-hidden className="size-3.5" />Compare a .rpr<input type="file" accept=".rpr" className="sr-only" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { setRef({ name: f.name, rows: readRpr(await f.arrayBuffer()).rows }); } catch { setMsg({ ok: false, t: `${f.name} is not an .rpr file` }); } }} /></label>}
               {tab === 'tension' && ref && <Button size="sm" variant="ghost" onClick={() => setRef(null)}>Remove {ref.name}</Button>}
             </div>
-            {tab === 'path' ? <WellPath survey={d.well.survey} /> : tab === 'checks' ? <Checks a={a} /> : tab === 'notes' ? <WinchNotes a={a} metric={metric} name={fileName('csv').replace('.csv', ' winch notes.csv')} /> : tab === 'table' ? <ResultTable a={a} metric={metric} name={fileName('csv')} /> : <DepthChart kind={tab} a={a} metric={metric} reference={tab === 'tension' ? ref : null} wp={d.op.wp_low_lb} />}
+            {tab === 'path' ? <WellPath survey={d.well.survey} /> : tab === 'checks' ? <Checks a={a} /> : tab === 'extra' ? <ExtraTab d={shown} a={a} set={set} canEdit={canEdit} /> : tab === 'sens' ? <SensitivityTab d={d} set={set} canEdit={canEdit} /> : tab === 'field' ? <FieldTab d={d} set={set} canEdit={canEdit} /> : tab === 'notes' ? <WinchNotes a={a} metric={metric} name={fileName('csv').replace('.csv', ' winch notes.csv')} /> : tab === 'table' ? <ResultTable a={a} metric={metric} name={fileName('csv')} /> : <DepthChart kind={tab} a={a} metric={metric} reference={tab === 'tension' ? ref : null} wp={d.op.wp_low_lb} field={tab === 'tension' ? d.field?.points : undefined} />}
           </Card>}
           {k && <Card className="p-4 text-sm"><h2 className="label-caps mb-2 text-text-muted">Assumed</h2><ul className="list-disc space-y-0.5 pl-5 text-text-muted">{a.notes.map((t) => <li key={t}>{t}</li>)}</ul>
             <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3"><Button size="sm" loading={busy} onClick={doSpecial}>Least string weight and weak point</Button>
@@ -213,7 +214,7 @@ function Editor({ run }: { run: RunReply }) {
             {d.tools.length ? <><ol className="space-y-0.5 text-xs">{d.tools.map((t, i) => <li key={i} className="flex gap-2"><span className="w-4 text-right text-text-subtle">{i + 1}</span><span className="min-w-0 flex-1 truncate">{t.name}</span><span className={cx('font-mono', (t.weight_lb === null || !t.length_ft) && 'font-bold text-warning')}>{t.length_ft ?? '—'} ft · {t.weight_lb ?? '—'} lb</span></li>)}</ol>
               <p className="mt-2 text-xs text-text-muted">{totals.length_ft.toFixed(1)} ft · {(totals.weight_lb ?? 0).toFixed(1)} lb · largest OD {totals.max_od_in ?? '—'} in</p></> : <p className="text-sm text-text-muted">No tool string yet.</p>}
           </Group>
-          <Group title="Operation"><div className="grid grid-cols-2 gap-3">
+          <Group title="Operation" aside={<span className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setOpen('defaults')}>Defaults</Button><Button size="sm" variant="ghost" onClick={() => setOpen('more')}>More inputs</Button></span>}><div className="grid grid-cols-2 gap-3">
             <Num id="o-wp" label="SIWHP" unit="psi" v={d.op.siwhp_psi} off={!canEdit} on={(v) => set({ op: { ...d.op, siwhp_psi: v } })} hint="0 when there is none" />
             <Num id="o-dep" label="Depth" unit="ft" v={d.op.max_depth_ft} off={!canEdit} on={(v) => set({ op: { ...d.op, max_depth_ft: v } })} hint="Blank: survey TD" />
             <Num id="o-sbi" label="Stuffing box, in" unit="lb" v={d.op.sbf_rih_lb} off={!canEdit} on={(v) => set({ op: { ...d.op, sbf_rih_lb: v ?? 0 } })} />
@@ -221,7 +222,7 @@ function Editor({ run }: { run: RunReply }) {
             <Num id="o-wl" label="Weak point low" unit="lb" v={d.op.wp_low_lb} off={!canEdit} on={(v) => set({ op: { ...d.op, wp_low_lb: v } })} />
             <Num id="o-wh" label="Weak point high" unit="lb" v={d.op.wp_high_lb} off={!canEdit} on={(v) => set({ op: { ...d.op, wp_high_lb: v } })} />
             <Num id="o-wi" label="Winch pull" unit="lb" v={d.op.winch_lb} off={!canEdit} on={(v) => set({ op: { ...d.op, winch_lb: v } })} hint="Blank: not checked" />
-            <Num id="o-mg" label="Tension margin" unit="lb" v={d.op.tool_margin_lb} off={!canEdit} on={(v) => set({ op: { ...d.op, tool_margin_lb: v ?? 44 } })} hint="Lowest wanted on the wire" />
+            <Num id="o-mg" label="Tension margin" unit="lb" v={d.op.tool_margin_lb} off={!canEdit} on={(v) => set({ op: { ...d.op, tool_margin_lb: v ?? 100 } })} hint="Lowest wanted on the wire" />
           </div></Group>
           <Group title="Speed and flow" aside={<Button size="sm" variant="ghost" onClick={() => setOpen('profile')}>By depth{d.op.profile.length ? ` (${d.op.profile.length})` : ''}</Button>}>
             {d.op.profile.length > 0 && <p className="mb-2 text-xs text-warning">Rows by depth are used in place of the speed, flow, tractor and SIWHP {d.op.profile.every((r) => r.dir === 'in') ? 'on the way in' : d.op.profile.every((r) => r.dir === 'out') ? 'on the way out' : 'here'}.</p>}
@@ -252,6 +253,8 @@ function Editor({ run }: { run: RunReply }) {
       {open === 'well' && <Dialog title={`Well of this prediction${d.facts.well ? `: ${d.facts.well}` : ''}`} onClose={() => setOpen('')} size="xl">
         <p className="mb-3 text-xs text-text-muted">This is the prediction’s own copy. Changing it here does not change Well Data.</p>
         <WellForm well={d.well} canEdit={canEdit} onChange={(well: WellData) => set({ well, well_source: well.survey === d.well.survey ? d.well_source : '', well_id: well.survey === d.well.survey ? d.well_id : null })} /></Dialog>}
+      {open === 'more' && <MoreInputs d={d} set={set} canEdit={canEdit} onClose={() => setOpen('')} />}
+      {open === 'defaults' && <DefaultsDialog d={d} set={set} canEdit={canEdit} onClose={() => setOpen('')} />}
       {open === 'profile' && <Dialog title="Conditions by depth" onClose={() => setOpen('')} size="xl"><ProfileForm rows={d.op.profile} canEdit={canEdit} start={d} onChange={(profile) => set({ op: { ...d.op, profile } })} /></Dialog>}
       {open === 'report' && <ReportDialog empty={emptyParts(d)} onClose={() => setOpen('')} onMake={async (parts) => { await makePdf(parts); setOpen(''); }} />}
       {open === 'job' && <Dialog title="Details" onClose={() => setOpen('')}><div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -262,7 +265,7 @@ function Editor({ run }: { run: RunReply }) {
 }
 
 /** What goes in the PDF. The choice is remembered on this device. */
-const PARTS_KEY = 'slk-run-report-parts-2';
+const PARTS_KEY = 'slk-run-report-parts-3';
 function ReportDialog({ empty, onClose, onMake }: { empty: ReportPart[]; onClose: () => void; onMake: (parts: ReportPart[]) => Promise<void> }) {
   const [on, setOn] = useState<ReportPart[]>(() => { try { return readParts(JSON.parse(localStorage.getItem(PARTS_KEY) ?? 'null')) ?? DEFAULT_PARTS; } catch { return DEFAULT_PARTS; } });
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -351,7 +354,9 @@ function StringView({ d, set, canEdit, runId }: { d: RunData; set: (p: Partial<R
       {err && <Banner tone="danger">{err}</Banner>}
       <DiagramWorkspace key={taken} kind="toolstring" rows={d.tools} onRows={put} job={job} run={d.run_no ?? 1} rev={0} canEdit={canEdit}
         start={canEdit && <div className="w-64"><SearchSelect ariaLabel="Take a Tool String Diagram" value="" allowEmpty={false} placeholder="Take a Tool String Diagram…" options={(strings.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.well ?? '' }))} onChange={(v) => void take(v)} /></div>}
-        side={(sel) => sel != null && d.tools[sel] ? <Card className="p-4"><Num id="t-rol" label="Friction the rollers take off" unit="%" v={d.tools[sel].rollers_pct || null} off={!canEdit} hint="Run Predictor only; blank when there are none" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, rollers_pct: Math.min(100, Math.max(0, v ?? 0)) } : t)))} /></Card> : null} />
+        side={(sel) => sel != null && d.tools[sel] ? <Card className="space-y-3 p-4"><Num id="t-rol" label="Friction the rollers take off" unit="%" v={d.tools[sel].rollers_pct || null} off={!canEdit} hint="Run Predictor only; blank when there are none" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, rollers_pct: Math.min(100, Math.max(0, v ?? 0)) } : t)))} />
+          <Num id="t-side" label="Side force" unit="lb" v={d.tools[sel].side_lb ?? null} off={!canEdit} hint="Pushes the part to the wall: sticking, magnets. Blank when there is none" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, side_lb: v || undefined } : t)))} />
+          {/jar/.test(d.tools[sel].kind) && <div className="grid grid-cols-2 gap-3"><Num id="t-jl" label="Jar fires at, low" unit="lb" v={d.tools[sel].jar_low_lb ?? null} off={!canEdit} on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, jar_low_lb: v || undefined } : t)))} /><Num id="t-jh" label="High" unit="lb" v={d.tools[sel].jar_high_lb ?? null} off={!canEdit} hint="Blank: the same" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, jar_high_lb: v || undefined } : t)))} /></div>}</Card> : null} />
     </div>
   );
 }
@@ -359,7 +364,7 @@ function StringView({ d, set, canEdit, runId }: { d: RunData; set: (p: Partial<R
 /* ------------------------------------------------------------------ the chart: depth down, the value across */
 interface Line { label: string; color: string; dash?: string; pts: { x: number; y: number }[] }
 const nice = (span: number) => { const s = 10 ** Math.floor(Math.log10(span / 5 || 1)); return [1, 2, 5, 10].map((m) => m * s).find((m) => span / m <= 7) ?? s * 10; };
-function DepthChart({ kind, a, metric, reference, wp }: { kind: 'tension' | 'head' | 'stretch'; a: RunAnswer; metric: boolean; reference: { name: string; rows: RprRecord[] } | null; wp: number | null }) {
+function DepthChart({ kind, a, metric, reference, wp, field }: { field?: RunData['field'] extends infer F ? F extends { points: infer P } ? P : never : never; kind: 'tension' | 'head' | 'stretch'; a: RunAnswer; metric: boolean; reference: { name: string; rows: RprRecord[] } | null; wp: number | null }) {
   const [hover, setHover] = useState<number | null>(null);
   const rows = a.result!.rows, f = (kg: number) => (metric ? kg : kgToLb(kg)), dep = (m: number) => (metric ? m : mToFt(m)), fu = metric ? 'kgf' : 'lb', du = metric ? 'm' : 'ft', lb = (v: number) => (metric ? v * 0.45359237 : v);
   const mk = (label: string, color: string, g: (r: (typeof rows)[number]) => number, dash?: string): Line => ({ label, color, dash, pts: rows.map((r) => ({ x: g(r), y: dep(r.D) })) });
@@ -370,7 +375,7 @@ function DepthChart({ kind, a, metric, reference, wp }: { kind: 'tension' | 'hea
   const marks = kind === 'tension' ? [{ x: lb(a.kpis!.limit_lb), label: 'Working limit', color: 'var(--color-chart-3)' }] : kind === 'head' && wp ? [{ x: lb(wp), label: 'Weak point low', color: 'var(--color-chart-3)' }] : [];
   const band = kind === 'tension' ? a.result!.limits : null;
   const W = 760, H = 520, L = 62, T = 34, Rr = 16, B = 14;
-  const xs = [...lines, ...refs].flatMap((l) => l.pts.map((p) => p.x)).concat(marks.map((m) => m.x), band ? band.map((b) => f(b.poohHi)) : []);
+  const xs = [...lines, ...refs].flatMap((l) => l.pts.map((p) => p.x)).concat(marks.map((m) => m.x), (field ?? []).map((p) => lb(p.lb)), band ? band.map((b) => f(b.poohHi)) : []);
   const lo = Math.min(0, ...xs), hi = Math.max(1e-6, ...xs) * 1.06, dm = Math.max(1, ...[...lines, ...refs].flatMap((l) => l.pts.map((p) => p.y)));
   const X = (v: number) => L + ((v - lo) / (hi - lo)) * (W - L - Rr), Y = (v: number) => T + (v / dm) * (H - T - B);
   const sx = nice(hi - lo), sy = nice(dm), path = (pts: { x: number; y: number }[]) => pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)} ${Y(p.y).toFixed(1)}`).join('');
@@ -386,11 +391,12 @@ function DepthChart({ kind, a, metric, reference, wp }: { kind: 'tension' | 'hea
         {band && <path d={`${path(band.map((b) => ({ x: f(b.poohLo), y: dep(b.D) })))}${path([...band].reverse().map((b) => ({ x: f(b.poohHi), y: dep(b.D) }))).replace('M', 'L')}Z`} fill="var(--color-chart-1)" opacity="0.15" />}
         {marks.map((m) => <g key={m.label}><line x1={X(m.x)} x2={X(m.x)} y1={T} y2={H - B} stroke={m.color} strokeWidth="2" strokeDasharray="8 4" /><text x={X(m.x) - 5} y={H - B - 8} textAnchor="end" fontSize="11" className="fill-text-muted">{m.label} {n0(m.x)}</text></g>)}
         {[...refs, ...lines].map((l) => <path key={l.label} d={path(l.pts)} fill="none" stroke={l.color} strokeWidth="2" strokeDasharray={l.dash} opacity={l.dash ? 0.75 : 1} />)}
+        {(['in', 'out'] as const).map((k) => fieldLine(field, k).map((p, i) => <circle key={`${k}${i}`} cx={X(lb(p.lb))} cy={Y(metric ? p.ft * 0.3048 : p.ft)} r="3" fill="none" strokeWidth="1.5" stroke={k === 'in' ? 'var(--color-chart-4)' : 'var(--color-chart-1)'} />))}
         {at !== null && <g pointerEvents="none"><line x1={L} x2={W - Rr} y1={Y(lines[0].pts[at].y)} y2={Y(lines[0].pts[at].y)} stroke="var(--color-text-muted)" strokeDasharray="3 3" />{lines.map((l) => <circle key={l.label} cx={X(l.pts[at].x)} cy={Y(l.pts[at].y)} r="4" fill={l.color} stroke="var(--color-surface)" strokeWidth="2" />)}</g>}
       </svg>
       <figcaption className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         {lines.map((l) => <span key={l.label} className="inline-flex items-center gap-1.5"><span aria-hidden className="h-0.5 w-5" style={{ background: l.color }} />{l.label}</span>)}
-        {band && <span className="text-text-subtle">Shaded: pulling out over the friction and density band</span>}{refs.length > 0 && <span className="text-text-subtle">Dashed: {reference!.name}</span>}
+        {band && <span className="text-text-subtle">Shaded: pulling out over the friction and density band</span>}{refs.length > 0 && <span className="text-text-subtle">Dashed: {reference!.name}</span>}{!!field?.length && <span className="text-text-subtle">Circles: weights of the real run</span>}
         <span className="ml-auto font-mono text-text-muted">{at !== null ? `${n0(lines[0].pts[at].y)} ${du}: in ${dec(lines[0].pts[at].x)}, out ${dec(lines[1].pts[at].x)} ${unit}` : `${unit} across, ${du} down`}</span>
       </figcaption>
     </figure>

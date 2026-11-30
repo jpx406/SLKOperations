@@ -2196,3 +2196,17 @@ Owner's decisions: Run Predictor and Well Data only (tool strings from the exist
 Largest differences left: where the pump rate changes in the two long wells (up to 103 lb in, 102 lb out); the lowest tension there is 20 to 60 lb high.
 
 **Verified:** `npm run check` (660 Node, 64 Worker tests); report pages looked at for three of the wells; in the preview: run saved, conditions by depth added, checks and winch notes, 1440 and 390 px, no console errors, no sideways scroll.
+
+## 6z.82 Run Predictor: what the Cerberus 14.0 guide adds
+
+- **Owner's decisions:** eccentricity 0.75; stretch by true tension, effective as an option; tension margin 100 lb on new predictions; jar settings typed on the jar; gas density only when ticked; everyone with the Utilities right may set their own defaults and everyone's; friction from a real run is shown, then applied by the user.
+- **Corrections:** drum crush counts only over 25 % of the breaking strength; the drag of a string off the middle by the published turbulent correlation in place of the fitted 0.713 (0.715 to 0.722 on these strings).
+- **Inputs:** weak point share, crush limits, slack tension, eccentricity, roughness, force on the end, stretch method, gas gravity, start depth, steps, side force on a part, friction by depth, fluids pulling out, viscosity and factor per fluid, wellhead pressure by pump rate, highest speed.
+- **Calculations (`runExtra.ts`):** jar activation, a weight read at surface, highest speed and least pump rate on the way in, weak point selection, deepest point, passing the curves as a rigid bar, sensitivity, friction fitted to a winch file.
+- **Defaults:** `run_defaults` (migration 0046), a person's own before the country's.
+- **Report:** jars, limits, a weight read, sensitivity, real weights, and how it is worked out. The choice starts again from Standard.
+- **Left out:** coiled tubing, jointed pipe, foam, multiphase, riserless, buckled tubing, tortuosity, free fall, tool stress, stiff string.
+
+Against the four reports: ABQQ and both HZEM as before or closer by about 1 lb on average, KHRS pulling out 12.1 lb on average (9.9 before).
+
+**Verified:** `npm run check` (693 Node, 66 Worker tests); report pages looked at; in the preview: every new tab and dialog, a winch file made from a Cerberus table gave back friction 0.306 in and 0.246 out (0.30 and 0.25) and a 61 lb stuffing box (60), defaults saved and removed, 1440 and 390 px, no console errors, no sideways scroll.

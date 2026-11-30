@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { canEditStage } from '../shared/stages';
 import { copyName } from '../shared/utilities';
-import { ENGINE_VERSION, cleanRun, cleanWell, emptyRun, predict, runFromJob, runSpecial, surveyTotals, toTool, type JobForRun, type WellData } from '../shared/runPredictor/runData';
+import { ENGINE_VERSION, applyDefaults, cleanRun, cleanWell, emptyRun, pickDefaults, predict, runFromJob, runSpecial, surveyTotals, toTool, type JobForRun, type WellData } from '../shared/runPredictor/runData';
 import { DEFAULT_PARTS, readParts } from '../shared/runPredictor/reportParts';
 import { runPdf } from '../shared/runPredictor/runPdf';
 import { riyadhStamp } from '../shared/dates';
@@ -150,6 +150,35 @@ runPredictor.get('/wires', async (c) => {
   return c.json(results);
 });
 
+// ---- defaults ---------------------------------------------------------------------------------------------------------
+// What new predictions start with: a person's own, then the country's. Anyone with the Utilities right can set either
+// (the owner's decision, 6z.82); a change for everyone is in the audit trail.
+
+const defaultsFor = async (env: Env, u: AuthedUser, country: string | undefined) => {
+  const { results } = await env.DB.prepare('SELECT id, data FROM run_defaults WHERE id IN (?, ?)').bind(`user:${u.username}`, `country:${country ?? ''}`).all<{ id: string; data: string }>();
+  const at = (id: string) => parse<Record<string, unknown>>(results.find((r) => r.id === id)?.data ?? null);
+  return { mine: at(`user:${u.username}`), everyone: at(`country:${country ?? ''}`) };
+};
+const defaultsId = (u: AuthedUser, scopeName: unknown, country: string | undefined) => (scopeName === 'mine' ? `user:${u.username}` : scopeName === 'everyone' && country ? `country:${country}` : null);
+runPredictor.get('/defaults', async (c) => {
+  const u = c.get('user'), country = newCountry(u, c.req.header('X-SLK-Country'));
+  return c.json({ ...(await defaultsFor(c.env, u, country)), country: country ?? null });
+});
+runPredictor.put('/defaults', async (c) => {
+  const u = c.get('user'), b = await readBody(c), country = newCountry(u, c.req.header('X-SLK-Country')), id = defaultsId(u, b?.scope, country);
+  if (!b || !id) return c.json({ error: 'Choose whose defaults to save' }, 400);
+  if (b.data === null) {   // removed: an edit, so the right to delete is not needed
+    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_defaults WHERE id = ?').bind(id), audit(c.env, u, 'delete', 'run_defaults', id, 'Run Predictor: defaults removed')]);
+    return c.json({ ok: true });
+  }
+  // read through a prediction, so only known figures in range are kept
+  const d = pickDefaults(applyDefaults(emptyRun(), b.data));
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO run_defaults (id, data, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated_by = excluded.updated_by, updated_at = excluded.updated_at').bind(id, JSON.stringify(d), u.username, now()),
+    audit(c.env, u, 'edit', 'run_defaults', id, b.scope === 'mine' ? 'Run Predictor: own defaults saved' : `Run Predictor: defaults for everyone in ${country} saved (friction ${d.friction.wire} in, ${d.friction.wire_out} out)`),
+  ]);
+  return c.json({ ok: true });
+});
 // ---- predictions ----------------------------------------------------------------------------------------------------
 
 interface RunRow { id: string; country: string; name: string; job_id: string | null; data: string; result: string | null; engine_version: string | null; created_by: string; created_at: string; updated_by: string; updated_at: string }
@@ -176,6 +205,8 @@ runPredictor.post('/', async (c) => {
     data = r.data; country = r.job.country;
   }
   if (!country) return c.json({ error: 'Your account has no country' }, 403);
+  const def = await defaultsFor(c.env, u, country);
+  if (def.mine ?? def.everyone) data = applyDefaults(data, def.mine ?? def.everyone);
   const id = crypto.randomUUID(), name = text(b.name) || [data.facts.well || 'Run prediction', data.facts.drss_no, data.run_no ? `Run ${data.run_no}` : ''].filter(Boolean).join(' ') || 'Run prediction';
   const a = predict(data);
   await c.env.DB.batch([

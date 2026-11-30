@@ -8,6 +8,7 @@ import { diagramChecks, stringTotals } from '../diagram';
 import { diagramPage } from '../diagramPdf';
 import { DEFAULT_PARTS, NOT_VALIDATED, type ReportPart } from './reportParts';
 import { ENGINE_VERSION, smallestBore, surveyColumns, surveyTotals, waterShare, wireDefaults, workingLimitLb, type RunAnswer, type RunData, type RunSpecial } from './runData';
+import { SENS_LABEL, runExtra, sensitivity } from './runExtra';
 import { overpull, type Check, type Level } from './runStatus';
 import type { ResultRow, WirePoint } from './types';
 import { kgToLb, mToFt } from './units';
@@ -43,7 +44,7 @@ class Report extends PdfDoc {
     this.target = undefined;
   }
 }
-interface Line { label: string; color: C; dash?: boolean; pts: Pt[] }
+interface Line { label: string; color: C; dash?: boolean; dots?: boolean; pts: Pt[] }
 
 export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; special: RunSpecial | null; saved: string; savedAt: string; by: string; parts?: readonly ReportPart[] }): Uint8Array {
   const { data: d, answer: a } = o, k = a.kpis!, rows = a.result!.rows, lim = a.result!.limits, st = a.status!, f = d.facts;
@@ -99,11 +100,11 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
     for (let v = lo; v <= hi + 1e-9; v += sx) { p.line(X(v), y0, X(v), y1, Math.abs(v) < 1e-9 ? 0.4 : 0.87); const t = fmt(v); p.text(X(v) - textWidth(t, 6.5) / 2, y0 + 4, t, { size: 6.5, color: GREY }); }
     for (let v = 0; v <= deep + 1e-9; v += sy) { p.line(x0, Y(v), x1, Y(v), 0.87); p.text(x0 - 4 - textWidth(whole(v), 6.5), Y(v) - 2, whole(v), { size: 6.5, color: GREY }); }
     p.box(x0, y1, x1 - x0, y0 - y1, 0.3, 0.6);
-    for (const q of lines) path(thin(q.pts).map(([v, y]) => [X(Math.max(lo, Math.min(hi, v))), Y(y)]), q.color, 1.2, q.dash);
+    for (const q of lines) if (q.dots) { for (const [v, y] of q.pts) p.circle(X(Math.max(lo, Math.min(hi, v))), Y(Math.min(y, deep)), 1.7, null, q.color, 0.8); } else path(thin(q.pts).map(([v, y]) => [X(Math.max(lo, Math.min(hi, v))), Y(y)]), q.color, 1.2, q.dash);
     p.text((x0 + x1) / 2 - textWidth(xLabel, 8) / 2, y1 - 11, xLabel, { size: 8, color: GREY });
     fresh = false;
   };
-  const legend = (x: number, top: number, lines: Line[], width: number) => { let y = top; for (const q of lines) { path([[x, y + 3], [x + 16, y + 3]], q.color, 1.6, q.dash); const t = wrap(q.label, width - 22, 7.5); t.forEach((z, i) => p.text(x + 21, y - i * 9, z, { size: 7.5 })); y -= 6 + 9 * t.length; } };
+  const legend = (x: number, top: number, lines: Line[], width: number) => { let y = top; for (const q of lines) { if (q.dots) p.circle(x + 8, y + 3, 1.7, null, q.color, 0.8); else path([[x, y + 3], [x + 16, y + 3]], q.color, 1.6, q.dash); const t = wrap(q.label, width - 22, 7.5); t.forEach((z, i) => p.text(x + 21, y - i * 9, z, { size: 7.5 })); y -= 6 + 9 * t.length; } };
   /** A chart the width of the page with its legend at the right. */
   const chart = (name: string, lines: Line[], xLabel: string, opt: { dec?: number; band?: [Pt[], Pt[]]; h?: number; note?: string } = {}) => {
     const h = opt.h ?? 262; sub(name, h + 6); const top = p.y - 4; plot(L, top, W - 128, h, lines, xLabel, opt);
@@ -111,7 +112,7 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
   };
   const dep = (q: ResultRow) => ft(q.D), line = (label: string, color: C, g: (q: ResultRow) => number | null, dash?: boolean): Line => ({ label, color, dash, pts: rows.map((q) => [g(q), dep(q)] as [number | null, number]).filter((v): v is Pt => v[0] !== null) });
   const along = (label: string, color: C, g: (q: WirePoint) => number): Line => ({ label, color, pts: a.result!.wire.map((q) => [g(q), ft(q.md)] as Pt) });
-  const wp = !!d.op.wp_low_lb, wpHi = !!d.op.wp_high_lb, sol = `Safe operating load (${d.wire.limit_pct} %)`;
+  const pw = `${d.op.wp_factor_pct} %`, wp = !!d.op.wp_low_lb, wpHi = !!d.op.wp_high_lb, sol = `Safe operating load (${d.wire.limit_pct} %)`;
 
   // ==== cover
   const mid = (t: string, size: number, color: C) => p.text(p.width / 2 - textWidth(t, size, true) / 2, p.y, t, { size, bold: true, color });
@@ -168,8 +169,8 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
     p.text(L + 424, top - 266, 'Dogleg x 10 (°/100 ft)', { size: 8, color: RED });
     p.y = top - 272; checks('reach');
   }
-  const extra = (q: ResultRow) => overpull(q), pos = (v: number | null) => (v === null ? null : Math.max(0, v));
-  const overLines: Line[] = [...(wp ? [line('To 70 % of the low weak point', VIOLET, (q) => pos(extra(q).wp) === null ? null : lb(pos(extra(q).wp)!), true), line('To the low weak point', VIOLET, (q) => lb(Math.max(0, q.wpLo - q.poohHead)))] : []), ...(wpHi ? [line('To the high weak point', PURPLE, (q) => lb(Math.max(0, q.wpHi - q.poohHead)))] : []), line(`To the safe operating load (${d.wire.limit_pct} %)`, RED, (q) => (extra(q).sol === null ? null : lb(pos(extra(q).sol)!)))];
+  const extra = (q: ResultRow) => overpull(q, d.op.wp_factor_pct / 100), pos = (v: number | null) => (v === null ? null : Math.max(0, v));
+  const overLines: Line[] = [...(wp ? [line(`To ${pw} of the low weak point`, VIOLET, (q) => pos(extra(q).wp) === null ? null : lb(pos(extra(q).wp)!), true), line('To the low weak point', VIOLET, (q) => lb(Math.max(0, q.wpLo - q.poohHead)))] : []), ...(wpHi ? [line('To the high weak point', PURPLE, (q) => lb(Math.max(0, q.wpHi - q.poohHead)))] : []), line(`To the safe operating load (${d.wire.limit_pct} %)`, RED, (q) => (extra(q).sol === null ? null : lb(pos(extra(q).sol)!)))];
   if (on.has('depth')) {
     page(); title('Working at depth'); checks('depth', ['Change of flow']);
     chart('Most overpull at the cable head', overLines, 'Overpull (lb)', { h: 230 });
@@ -201,11 +202,33 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
     for (const [lv, t] of [['red', 'The result will probably stop the job.'], ['yellow', 'The result is marginal or needs attention.'], ['green', 'The result is in the range wanted.'], ['info', 'For information only.'], ['na', 'Not worked out, or it does not apply.']] as [Level, string][]) check({ code: '', section: 'weak', group: '', level: lv, text: [t] });
   }
 
+  // ==== jars and limits
+  if ((['jars', 'limits', 'read'] as const).some((q) => on.has(q))) {
+    const x = runExtra(d, depth), name = (q: { from: string; to: string }) => (q.from === q.to ? q.from : `${q.from} to ${q.to}`);
+    let open = false; const begin = () => { if (!open) { page(); title('Jars and limits'); open = true; } };
+    if (on.has('limits')) {
+      begin(); sub('Deepest point');
+      p.para(x.reach.why === null ? `It goes to the end of the survey, ${whole(x.reach.td)} ft, and comes back.` : `The deepest point is ${whole(x.reach.depth)} ft of ${whole(x.reach.td)} ft: below it ${x.reach.why}.`, { size: 9 });
+      sub('Choosing a weak point');
+      p.para(x.weak.lowCold === null || x.weak.highCold === null || x.weak.lowCold >= x.weak.highCold ? `No weak point lets the wire work to ${d.op.wps_normal_pct} % and parts before ${d.op.wps_break_pct} % of its breaking strength at ${whole(x.weak.depth)} ft.` : `A rating from ${whole(x.weak.lowCold)} to ${whole(x.weak.highCold)} lb lets the wire work to ${d.op.wps_normal_pct} % of its breaking strength and parts before ${d.op.wps_break_pct} %, at ${whole(x.weak.depth)} ft.${x.weak.ok === null ? '' : x.weak.ok ? ' The one given fits.' : ' The one given does not fit.'}`, { size: 9 });
+    }
+    if (on.has('read') && x.read) {
+      begin(); sub(`A weight of ${whole(d.op.read_lb!)} lb read at ${whole(x.read.depth)} ft, ${d.op.read_dir === 'in' ? 'slacking off' : 'pulling out'}`);
+      if (x.read.head === null) p.para('The wire alone already weighs more than that: no pull reaches the cable head.', { size: 9 });
+      else pairs([['Pull at the cable head', `${whole(x.read.head)} lb`], ['Pull at the bottom of the string', `${whole(x.read.bottom)} lb`], ['Of the low weak point', x.read.wpPct === null ? 'Not given' : `${Math.round(x.read.wpPct)} %`], ['Of the safe operating load', `${Math.round(x.read.limitPct)} %`], ['Stretch', `${x.read.stretch.toFixed(1)} ft`]]);
+    }
+    if (on.has('jars')) for (const j of x.jars) { begin(); table(`Jar activation: ${j.name}, ${whole(j.low)}${j.high > j.low ? ` to ${whole(j.high)}` : ''} lb`, ['Depth ft', 'Low, indicator lb', 'Low, cable head lb', 'High, indicator lb', 'High, cable head lb'], [0.2, 0.2, 0.2, 0.2, 0.2], j.rows.map((r) => [whole(r.depth), whole(r.low.sw), whole(r.low.head), whole(r.high.sw), whole(r.high.head)])); }
+    if (on.has('limits')) {
+      table('Speed and pump rate on the way in', ['Depth ft', 'Highest speed ft/min', 'Least pump rate bpm'], [0.34, 0.33, 0.33], x.limits.map((r) => [whole(r.depth), r.speed === null ? 'Slack' : r.speed >= d.op.max_speed_fpm - 0.5 ? `${whole(d.op.max_speed_fpm)} or more` : whole(r.speed), r.pump === null ? 'None works' : r.pump ? r.pump.toFixed(1) : 'Not needed']));
+      if (x.fit.length) table('Passing the curves as a straight bar', ['Rigid length', 'Length ft', 'OD in', 'Tightest at ft', 'Taken in', 'Clearance in', ''], [0.32, 0.1, 0.1, 0.14, 0.1, 0.12, 0.12], x.fit.map((q) => [name(q), q.len.toFixed(1), String(q.od), whole(q.ft), q.need.toFixed(3), q.gap.toFixed(3), q.need > q.gap ? 'Has to bend' : 'Passes']));
+    }
+  }
+
   // ==== charts, two to a page
   const charts: [ReportPart, () => void][] = [
-    ['tension_chart', () => chart('Surface weight', [line('At the slack limit', RED, (q) => lb(q.slack)), line('Running in', BLUE, (q) => lb(q.rih)), line('Pulling out', LEAF, (q) => lb(q.pooh)), ...(wp ? [line('At 70 % of the low weak point', VIOLET, (q) => lb(q.sw70), true), line('At the low weak point', VIOLET, (q) => lb(q.swLo))] : []), ...(wpHi ? [line('At the high weak point', PURPLE, (q) => lb(q.swHi))] : []), line(sol, PINK, (q) => lb(q.solSw))], 'Surface weight (lb)',
+    ['tension_chart', () => chart('Surface weight', [line('At the slack limit', RED, (q) => lb(q.slack)), line('Running in', BLUE, (q) => lb(q.rih)), line('Pulling out', LEAF, (q) => lb(q.pooh)), ...(wp ? [line(`At ${pw} of the low weak point`, VIOLET, (q) => lb(q.sw70), true), line('At the low weak point', VIOLET, (q) => lb(q.swLo))] : []), ...(wpHi ? [line('At the high weak point', PURPLE, (q) => lb(q.swHi))] : []), line(sol, PINK, (q) => lb(q.solSw))], 'Surface weight (lb)',
       lim ? { band: [lim.map((q) => [lb(q.poohLo), ft(q.D)]), lim.map((q) => [lb(q.poohHi), ft(q.D)])], note: `Pulling out, friction ±${d.op.mu_band_pct} %, density ±${d.op.rho_band_pct} %` } : {})],
-    ['head_chart', () => chart('Cable head tension', [line('Running in', BLUE, (q) => lb(q.rihHead)), line('Pulling out', LEAF, (q) => lb(q.poohHead)), ...(wp ? [line('70 % of the low weak point', VIOLET, (q) => lb(0.7 * q.wpLo), true), line('Low weak point', VIOLET, (q) => lb(q.wpLo))] : []), ...(wpHi ? [line('High weak point', PURPLE, (q) => lb(q.wpHi))] : []), line('Pick-up at the safe operating load', RED, (q) => (q.solHead === null ? null : lb(q.solHead)))], 'Cable head tension (lb)')],
+    ['head_chart', () => chart('Cable head tension', [line('Running in', BLUE, (q) => lb(q.rihHead)), line('Pulling out', LEAF, (q) => lb(q.poohHead)), ...(wp ? [line(`${pw} of the low weak point`, VIOLET, (q) => lb((d.op.wp_factor_pct / 100) * q.wpLo), true), line('Low weak point', VIOLET, (q) => lb(q.wpLo))] : []), ...(wpHi ? [line('High weak point', PURPLE, (q) => lb(q.wpHi))] : []), line('Pick-up at the safe operating load', RED, (q) => (q.solHead === null ? null : lb(q.solHead)))], 'Cable head tension (lb)')],
     ['stretch_chart', () => { chart('Wire stretch', [line('Running in', BLUE, (q) => ft(q.stRih)), line('Pulling out', LEAF, (q) => ft(q.stPooh))], 'Stretch (ft)', { dec: 1 }); if (rows.some((q) => q.tractor > 0.5)) chart('Tractor pull needed', [line('Beyond the pull entered', BLUE, (q) => lb(q.tractor))], 'Tractor pull (lb)'); }],
     ['pressure_chart', () => { chart(`Pressure along the wire, string at ${whole(depth)} ft`, [along('Running in', BLUE, (q) => q.pIn / 6894.757), along('Pulling out', LEAF, (q) => q.pOut / 6894.757)], 'Pressure (psi)'); chart(`Side force of the wire on the pipe, string at ${whole(depth)} ft`, [along('Running in', BLUE, (q) => lb(q.nIn) * 0.3048), along('Pulling out', LEAF, (q) => lb(q.nOut) * 0.3048)], 'Side force (lb per ft)', { dec: 2 }); }],
     ['force_chart', () => chart(`Tension along the wire, string at ${whole(depth)} ft`, [along('Running in', BLUE, (q) => lb(q.tIn)), along('Pulling out', LEAF, (q) => lb(q.tOut))], 'Effective tension (lb)')],
@@ -224,34 +247,51 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
     p.y = top - H - 6;
   }
 
+  if (on.has('sens') && d.sens) {
+    const z = d.sens, r = sensitivity(d, z), lab = (q: keyof typeof SENS_LABEL) => `${SENS_LABEL[q][0]}${SENS_LABEL[q][1] ? ` ${SENS_LABEL[q][1]}` : ''}`;
+    page(); title('Sensitivity');
+    const body = r.map((q) => [String(q.a), ...(z.b ? [String(q.b ?? '-')] : []), whole(q.reach), whole(q.minIn), whole(q.minTension), whole(q.maxOut), q.maxPct.toFixed(1), whole(q.headIn), q.overpull === null ? '-' : whole(q.overpull)]), n = z.b ? 9 : 8;
+    table('What the answer depends on', [lab(z.a), ...(z.b ? [lab(z.b)] : []), 'Deepest ft', 'Lowest in', 'Lowest on wire', 'Highest out', '% of MBL', 'Head in', 'Overpull'], Array<number>(n).fill(1 / n), body);
+  }
+  if (on.has('field') && d.field) {
+    page(); title('Weights of a real run'); p.para(d.field.name, { size: 9 });
+    chart('Surface weight, prediction and real run', [line('Running in', BLUE, (q) => lb(q.rih)), line('Pulling out', LEAF, (q) => lb(q.pooh)), ...(['in', 'out'] as const).map((k1): Line => ({ label: k1 === 'in' ? 'Real run, in' : 'Real run, out', color: k1 === 'in' ? BLUE : LEAF, dots: true, pts: d.field!.points.filter((q) => q.dir === k1 && q.ft <= depth).map((q) => [q.lb, q.ft] as Pt) }))], 'Surface weight (lb)', { h: 420 });
+  }
+
   // ==== winch operator's notes
   if (on.has('notes')) {
     page(); title("Winch operator's notes");
-    pairs([['Well', f.well], ['Weak point, low / high', wp ? `${whole(d.op.wp_low_lb!)} / ${wpHi ? whole(d.op.wp_high_lb!) : '-'} lb` : 'Not given'], ['Wire', [d.wire.grade, d.wire.dia_in ? `${d.wire.dia_in} in` : '', d.wire.serial].filter(Boolean).join(', ')], ['70 % of the low weak point', wp ? `${whole(0.7 * d.op.wp_low_lb!)} lb` : 'Not given'], ['Breaking strength', `${whole(d.wire.mbl_lb ?? 0)} lb`], ['Safe operating load', `${whole(workingLimitLb(d.wire) ?? 0)} lb (${d.wire.limit_pct} %)`]]);
+    pairs([['Well', f.well], ['Weak point, low / high', wp ? `${whole(d.op.wp_low_lb!)} / ${wpHi ? whole(d.op.wp_high_lb!) : '-'} lb` : 'Not given'], ['Wire', [d.wire.grade, d.wire.dia_in ? `${d.wire.dia_in} in` : '', d.wire.serial].filter(Boolean).join(', ')], [`${pw} of the low weak point`, wp ? `${whole((d.op.wp_factor_pct / 100) * d.op.wp_low_lb!)} lb` : 'Not given'], ['Breaking strength', `${whole(d.wire.mbl_lb ?? 0)} lb`], ['Safe operating load', `${whole(workingLimitLb(d.wire) ?? 0)} lb (${d.wire.limit_pct} %)`]]);
     const star = (v: number | null, lm: number) => (v === null ? '-' : v > lm + 0.5 ? `*${whole(v)}` : whole(v));
-    table('Surface weight (lb), stretch (ft) and cable head tension (lb)', ['Tool ft', 'In', 'Out', 'Safe load', '70 % WP', 'WP low', 'WP high', 'Stretch in', 'Stretch out', 'Head in', 'Head out', 'Pick-up'], [0.09, 0.08, 0.08, 0.09, 0.085, 0.085, 0.085, 0.085, 0.09, 0.075, 0.08, 0.075],
+    table('Surface weight (lb), stretch (ft) and cable head tension (lb)', ['Tool ft', 'In', 'Out', 'Safe load', `${pw} WP`, 'WP low', 'WP high', 'Stretch in', 'Stretch out', 'Head in', 'Head out', 'Pick-up'], [0.09, 0.08, 0.08, 0.09, 0.085, 0.085, 0.085, 0.085, 0.09, 0.075, 0.08, 0.075],
       a.winch.map((q) => [whole(q.depth), star(q.rih, q.sol), star(q.pooh, q.sol), whole(q.sol), star(q.sw70, q.sol), star(q.swLo, q.sol), star(q.swHi, q.sol), q.stIn.toFixed(2), q.stOut.toFixed(2), whole(q.headIn), whole(q.headOut), q.pick === null ? '-' : whole(q.pick)]), 7.5);
-    p.para('* Over the safe operating load: do not pull to this weight. In and Out: the weight running in and pulling out. 70 % WP, WP low and WP high: the weight when the cable head pulls that share of the weak point. Pick-up: the cable head tension at the safe operating load.', { size: 7.5, color: GREY, gap: 2 });
+    p.para(`* Over the safe operating load: do not pull to this weight. In and Out: the weight running in and pulling out. ${pw} WP, WP low and WP high: the weight when the cable head pulls that share of the weak point. Pick-up: the cable head tension at the safe operating load.`, { size: 7.5, color: GREY, gap: 2 });
   }
 
   // ==== inputs
-  const inputs: ReportPart[] = ['operation', 'wire', 'friction', 'string', 'casing', 'fluids', 'conditions', 'survey'];
+  const inputs: ReportPart[] = ['operation', 'options', 'wire', 'friction', 'string', 'casing', 'fluids', 'conditions', 'survey'];
   if (inputs.some((key) => on.has(key))) { page(); title('Input data'); }
   const op = d.op, vary = (dir: 'in' | 'out', one: string) => (op.profile.some((q) => q.dir === dir) ? 'Changes with depth' : one), rate = (v: number) => (v ? `${Math.abs(v)} bpm ${v > 0 ? 'down' : 'up'}` : 'None');
   if (on.has('operation')) {
     sub('Operation');
     pairs([['Calculation depth', `${whole(depth)} ft, to the ${d.well.depth_ref} of the string`], ['Well depth', `${whole(tot.td_ft ?? 0)} ft`], ['Wellhead pressure', `${whole(op.siwhp_psi ?? 0)} psi`], ['Stuffing box, in / out', `${op.sbf_rih_lb} / ${op.sbf_pooh_lb} lb`], ['Speed, in', vary('in', `${op.speed_rih_fpm} ft/min`)], ['Speed, out', vary('out', `${op.speed_pooh_fpm} ft/min`)], ['Flow, in', vary('in', rate(op.rate_rih_bpm))], ['Flow, out', vary('out', rate(op.rate_pooh_bpm))], ['Tractor', vary('in', `${op.tractor_lb} lb`)], ['Winch pull', op.winch_lb ? `${whole(op.winch_lb)} lb` : 'Not given'],
-      ['Safe operating load', `${d.wire.limit_pct} % of the breaking strength`], ['Drum crush ratio', 'caution 2, high 3'], ['Roughness', '0.00186 in'], ['Fluid viscosity', `${op.visc_cp} cp`], ['Weak point, low / high', wp || wpHi ? `${wp ? whole(op.wp_low_lb!) : '-'} / ${wpHi ? whole(op.wp_high_lb!) : '-'} lb` : 'Not given'], ['Tension margin', `${op.tool_margin_lb} lb`]]);
+      ['Safe operating load', `${d.wire.limit_pct} % of the breaking strength`], ['Fluid viscosity', `${op.visc_cp} cp`], ['Weak point, low / high', wp || wpHi ? `${wp ? whole(op.wp_low_lb!) : '-'} / ${wpHi ? whole(op.wp_high_lb!) : '-'} lb` : 'Not given'], ['Tension margin', `${op.tool_margin_lb} lb`]]);
+  }
+  if (on.has('options')) {
+    sub('Limits and how it is worked out');
+    pairs([['Weak point used', pw], ['Drum crush', `from ${op.crush_threshold_pct} % of MBL, ratio ${op.crush_caution} and ${op.crush_warning}`], ['Wire is slack at', `${op.slack_lb} lb`], ['Stretch by', op.stretch === 'true' ? 'true tension' : 'effective tension'], ['Eccentricity', String(op.ecc)], ['Roughness', `${op.rough_in} in`], ['Force on the end, in / out', `${op.force_in_lb} / ${op.force_out_lb} lb`], ['Gas density', op.gas ? 'worked out' : 'as typed'], ['Worked out from', op.top_ft ? `${whole(op.top_ft)} ft` : 'surface'], ['Step', op.step_ft ? `${op.step_ft} ft` : '82 ft'],
+      ...(op.fine_step_ft && op.fine_from_ft !== null && op.fine_to_ft !== null ? [['Finer step', `${op.fine_step_ft} ft, ${whole(op.fine_from_ft)} to ${whole(op.fine_to_ft)} ft`]] as [string, string][] : []), ...(d.tools.some((t) => t.side_lb) ? [['Side force', d.tools.filter((t) => t.side_lb).map((t) => `${t.name} ${t.side_lb} lb`).join(', ')]] as [string, string][] : [])]);
   }
   if (on.has('wire')) {
     sub('Wire'); const wt = d.wire.weight_lb_kft ?? def.weight_lb_kft;
     pairs([['Wire', d.wire.serial], ['Grade', d.wire.grade], ['Diameter', `${d.wire.dia_in ?? '-'} in`], ['Breaking strength (MBL)', `${whole(d.wire.mbl_lb ?? 0)} lb`], ['Weight in air', `${wt ?? '-'} lb/kft`], ['Weight in water', `${d.wire.water_lb_kft ?? (wt ? (wt * waterShare(d.wire)).toFixed(1) : '-')} lb/kft`], ['Stretch', `${d.wire.stretch_ft_kft_klb ?? def.stretch_ft_kft_klb ?? '-'} ft/kft/klb`], ['Highest temperature', d.wire.max_temp_f ? `${d.wire.max_temp_f} °F` : 'Not given'], ['Smallest sheave', d.wire.min_sheave_in ? `${d.wire.min_sheave_in} in` : 'Not given'], ['Working limit', `${whole(workingLimitLb(d.wire) ?? 0)} lb (${d.wire.limit_pct} %)`]]);
   }
   if (on.has('friction')) { sub('Friction and band'); pairs([['Wire, in / out', `${d.friction.wire} / ${d.friction.wire_out}`], ['Tools, in / out', `${d.friction.tools} / ${d.friction.tools_out}`], ['Factor', String(d.friction.factor)], ['Band', `friction ±${op.mu_band_pct} %, density ±${op.rho_band_pct} %`]]); }
-  const four = [0.55, 0.15, 0.15, 0.15];
+  if (on.has('friction') && d.friction.sections?.length) table('Friction by depth', ['From ft', 'To ft', 'In', 'Out'], [0.25, 0.25, 0.25, 0.25], d.friction.sections.map((q, i, v) => [whole(i ? v[i - 1].to_ft : 0), whole(q.to_ft), String(q.in), String(q.out)]));
+  const four = [0.55, 0.15, 0.15, 0.15], six6 = [0.28, 0.14, 0.14, 0.16, 0.14, 0.14], fluidRows = (v: typeof d.well.fluids) => v.map((g) => [g.name || '-', whole(g.top_ft), whole(g.bottom_ft), op.gas && g.gas_sg ? `gas ${g.gas_sg}` : String(g.density_pcf), String(g.visc_cp ?? op.visc_cp), String(g.factor ?? 1)]);
   if (on.has('string')) table('Tool string, top to bottom', ['Part', 'OD in', 'Length ft', 'Weight lb'], four, d.tools.map((t) => [t.name + (t.rollers_pct ? ` (rollers ${t.rollers_pct} %)` : ''), String(t.od_in ?? '-'), String(t.length_ft ?? '-'), String(t.weight_lb ?? '-')]));
   if (on.has('casing') && d.well.geometry.length) table('Casing and tubing', ['Description', 'Top ft', 'Length ft', 'ID in'], four, d.well.geometry.map((g) => [g.desc || '-', whole(g.top_ft), whole(g.length_ft), String(g.id_in ?? '-')]));
-  if (on.has('fluids') && d.well.fluids.length) table('Well fluid', ['Fluid', 'Top ft', 'Bottom ft', 'Density pcf'], four, d.well.fluids.map((g) => [g.name || '-', whole(g.top_ft), whole(g.bottom_ft), String(g.density_pcf)]));
+  if (on.has('fluids') && d.well.fluids.length) { table(d.fluids_out ? 'Well fluid, running in' : 'Well fluid', ['Fluid', 'Top ft', 'Bottom ft', 'Density pcf', 'Viscosity cp', 'Factor'], six6, fluidRows(d.well.fluids)); if (d.fluids_out) table('Well fluid, pulling out', ['Fluid', 'Top ft', 'Bottom ft', 'Density pcf', 'Viscosity cp', 'Factor'], six6, fluidRows(d.fluids_out)); }
   if (on.has('conditions')) {
     if (op.temp_surface_f !== null && op.temp_bottom_f !== null) { sub('Temperature'); pairs([['Surface', `${op.temp_surface_f} °F`], ['Bottom of the well', `${op.temp_bottom_f} °F at ${whole(tot.td_ft ?? 0)} ft`], ['Gradient', `${(((op.temp_bottom_f - op.temp_surface_f) / Math.max(1, tot.tvd_ft ?? 1)) * 100).toFixed(2)} °F per 100 ft of TVD`]]); }
     for (const [dir, t] of [['in', 'Conditions on the way in'], ['out', 'Conditions on the way out']] as const) { const r = op.profile.filter((q) => q.dir === dir); if (r.length) table(t, ['From ft', 'To ft', 'Speed ft/min', 'Wellhead psi', 'Flow bpm', 'Tractor lb'], [0.16, 0.16, 0.17, 0.17, 0.17, 0.17], r.map((q, i) => [whole(i ? r[i - 1].to_ft : 0), whole(q.to_ft), whole(q.speed_fpm), whole(q.whp_psi), String(q.rate_bpm), whole(q.tractor_lb)])); }
