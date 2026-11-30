@@ -4,6 +4,8 @@
 
 // ---------------------------------------------------------------- rules
 
+import { isBenchmark, parseBenchmark } from './benchmark';
+
 export type RuleSetKey = 'post' | 'seasoning';
 export interface RuleSet {
   name: string;
@@ -96,6 +98,7 @@ export const num = (v: unknown) => parseFloat(String(v ?? '').replace(',', '.'))
 
 /** A delimited text file as a table: finds the delimiter, skips any preamble and takes the header row above the data. */
 export function parseTable(text: string): Table {
+  if (isBenchmark(text)) return parseBenchmark(text); // its columns cannot be told by counting (6z.85)
   const raw = text.split(/\r?\n/).filter((l) => l.trim().length);
   const { d, name } = detectDelim(raw.slice(0, 200));
   const rows = raw.map((l) => l.trim().split(d).map((c) => c.trim().replace(/^"|"$/g, '')));
@@ -208,8 +211,10 @@ export function mappingProblems(t: Table, m: Mapping): string[] {
     const a = parseTime(t.data[0][m.time], mode), b = parseTime(t.data[Math.min(10, t.data.length - 1)][m.time], mode);
     if (Number.isNaN(a) || Number.isNaN(b)) out.push('The time column could not be read: pick another time format');
   }
-  if (Number.isNaN(num(t.data[0][m.depth]))) out.push('The depth column is not a number');
-  if (Number.isNaN(num(t.data[0][m.tension]))) out.push('The tension column is not a number');
+  // a Lineminder recording has no depth until the line first moves, so the whole column is looked at, not its first cell
+  const some = (c: number) => t.data.some((r) => !Number.isNaN(num(r[c])));
+  if (!some(m.depth)) out.push('The depth column is not a number');
+  if (!some(m.tension)) out.push('The tension column is not a number');
   return out;
 }
 

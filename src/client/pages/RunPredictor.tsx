@@ -4,7 +4,7 @@ import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { riyadhStamp } from '../../shared/dates';
 import { stringTotals, type Row } from '../../shared/diagram';
-import { NO_ANSWER, cleanRun, emptyWell, isBraided, parseWireSize, predict, runSpecial, smallestBore, toTool, wireDefaults, workingLimitLb, type RunAnswer, type RunData, type RunSpecial, type RunProfileRow, type RunTool, type WellData } from '../../shared/runPredictor/runData';
+import { NO_ANSWER, cleanRun, emptyWell, isBraided, parseWireSize, predict, runSpecial, smallestBore, toTool, wireDefaults, workingLimitLb, type RunAnswer, type FieldPoint, type RunData, type RunSpecial, type RunProfileRow, type RunTool, type WellData } from '../../shared/runPredictor/runData';
 import { ALL_PARTS, DEFAULT_PARTS, NOT_VALIDATED, REPORT_PARTS, SUMMARY_PARTS, emptyParts, readParts, type ReportPart } from '../../shared/runPredictor/reportParts';
 import type { Level } from '../../shared/runPredictor/runStatus';
 import { readRpr, writeRpr, type RprRecord } from '../../shared/runPredictor/rpr';
@@ -17,7 +17,8 @@ import { SearchSelect } from '../components/SearchSelect';
 import { Banner, Button, Card, EmptyState, Field, PageTitle, Skeleton, cx, inputClass } from '../components/ui';
 import { DiagramWorkspace } from './DiagramWorkspace';
 import type { JobFacts } from './Diagrams';
-import { DefaultsDialog, ExtraTab, FieldTab, MoreInputs, SensitivityTab, fieldLine } from './RunExtras';
+import { DefaultsDialog, ExtraTab, MoreInputs, SensitivityTab } from './RunExtras';
+import { FieldTab } from './RunField';
 import { NumCell, WellForm, WellPath } from './WellData';
 
 // Run Predictor (6z.78): the wire tension running in and pulling out, worked out in the page as the inputs change and
@@ -139,9 +140,12 @@ export function RunEditor() {
 type Tab = 'tension' | 'head' | 'stretch' | 'checks' | 'notes' | 'extra' | 'sens' | 'field' | 'path' | 'table';
 const TABS: [Tab, string][] = [['tension', 'Tension'], ['head', 'Cable head'], ['stretch', 'Stretch'], ['checks', 'Checks'], ['notes', 'Winch notes'], ['extra', 'Jars and limits'], ['sens', 'Sensitivity'], ['field', 'Real weights'], ['path', 'Well path'], ['table', 'Table']];
 
+/** The view stays the same when the prediction is saved (the editor starts again then). */
+const lastTab: { id: string; tab: Tab } = { id: '', tab: 'tension' };
 function Editor({ run }: { run: RunReply }) {
   const qc = useQueryClient();
-  const [d, setD] = useState(run.data), [name, setName] = useState(run.name), [tab, setTab] = useState<Tab>('tension'), [open, setOpen] = useState<'' | 'well' | 'job' | 'report' | 'profile' | 'more' | 'defaults'>('');
+  const setTab = (t: Tab) => { lastTab.id = run.id; lastTab.tab = t; setTabNow(t); };
+  const [d, setD] = useState(run.data), [name, setName] = useState(run.name), [tab, setTabNow] = useState<Tab>(lastTab.id === run.id ? lastTab.tab : 'tension'), [open, setOpen] = useState<'' | 'well' | 'job' | 'report' | 'profile' | 'more' | 'defaults'>('');
   const [view, setView] = useState<'run' | 'string'>('run'), [metric, setMetric] = useState(false), [ref, setRef] = useState<{ name: string; rows: RprRecord[] } | null>(null), [special, setSpecial] = useState<{ for: RunData; s: RunSpecial } | null>(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [zcz, setZcz] = useState<{ file: string; r: ZczRead } | null>(null);
   const { data: me } = useMe();
   const canEdit = run.canEdit, set = (p: Partial<RunData>) => { setMsg(null); setD((x) => ({ ...x, ...p })); };
@@ -154,6 +158,8 @@ function Editor({ run }: { run: RunReply }) {
     onSuccess: (r) => { set({ ...r.data, op: { ...d.op, siwhp_psi: r.data.op.siwhp_psi, max_depth_ft: r.data.op.max_depth_ft, temp_bottom_f: r.data.op.temp_bottom_f ?? d.op.temp_bottom_f, temp_surface_f: d.op.temp_surface_f ?? r.data.op.temp_surface_f }, friction: d.friction, wire: r.data.wire.serial === d.wire.serial ? d.wire : r.data.wire, facts: { ...r.data.facts, prepared_by: d.facts.prepared_by, comments: d.facts.comments } }); setMsg({ ok: true, t: 'Filled in again from the job. Save to keep it.' }); },
     onError: (e: Error) => setMsg({ ok: false, t: e.message }),
   });
+  // every run in use, thinned so the chart stays quick
+  const points = useMemo(() => { const v = (d.real ?? []).flatMap((r) => (r.off ? [] : r.points)), e = Math.ceil(v.length / 1200); return v.filter((_, i) => i % e === 0); }, [d.real]);
   const k = a.kpis, sp = special && special.for === d ? special.s : null;
   const fileName = (ext: string) => `${(name || 'run').replace(/[\\/:*?"<>|]/g, '-')}.${ext}`;
   const makeRpr = async () => {
@@ -211,7 +217,7 @@ function Editor({ run }: { run: RunReply }) {
           {a.warnings.length > 0 && <ul className="space-y-1.5" aria-label="Warnings">{a.warnings.map((w) => <li key={w.text}><Banner tone={w.level === 'danger' ? 'danger' : 'warning'}><b>{w.level === 'danger' ? 'Stop: ' : 'Check: '}</b>{w.text}.</Banner></li>)}</ul>}
           {a.status && <p className="flex items-center gap-2 text-sm font-semibold"><Dot level={a.status.overall} />{a.status.line}</p>}
           {k && <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">
-            <Kpi label="Highest pull, pulling out" v={k.max_pooh_lb} m={metric} bad={k.max_pooh_pct > 100} note={`${Math.round(k.max_pooh_pct)} % of the working limit`} />
+            <Kpi label="Highest pull, pulling out" v={k.max_pooh_lb} m={metric} bad={k.max_pooh_pct > 100} note={`${Math.round(k.max_pooh_pct)} % of the working limit${a.planned_lb === undefined ? '' : ` · planned ${n0(metric ? a.planned_lb * 0.45359237 : a.planned_lb)}`}`} />
             <Kpi label="At depth, running in" v={k.td_rih_lb} m={metric} bad={k.td_rih_lb <= 0} note={`Out ${n0(metric ? k.td_pooh_lb * 0.45359237 : k.td_pooh_lb)} ${metric ? 'kgf' : 'lb'}`} />
             <Kpi label="Lowest, running in" v={k.min_rih_lb} m={metric} bad={k.min_rih_lb <= 0} note={k.no_go_to_ft === null ? 'Runs in all the way' : 'Does not run in on its own'} />
             <Kpi label="Working limit" v={k.limit_lb} m={metric} note={`${d.wire.limit_pct} % of MBL`} />
@@ -223,7 +229,7 @@ function Editor({ run }: { run: RunReply }) {
               {tab === 'tension' && <label className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-text-muted focus-within:outline-2 focus-within:outline-focus hover:bg-surface-2"><FileUp aria-hidden className="size-3.5" />Compare a .rpr<input type="file" accept=".rpr" className="sr-only" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { setRef({ name: f.name, rows: readRpr(await f.arrayBuffer()).rows }); } catch { setMsg({ ok: false, t: `${f.name} is not an .rpr file` }); } }} /></label>}
               {tab === 'tension' && ref && <Button size="sm" variant="ghost" onClick={() => setRef(null)}>Remove {ref.name}</Button>}
             </div>
-            {tab === 'path' ? <WellPath survey={d.well.survey} /> : tab === 'checks' ? <Checks a={a} /> : tab === 'extra' ? <ExtraTab d={shown} a={a} set={set} canEdit={canEdit} /> : tab === 'sens' ? <SensitivityTab d={d} set={set} canEdit={canEdit} /> : tab === 'field' ? <FieldTab d={d} set={set} canEdit={canEdit} /> : tab === 'notes' ? <WinchNotes a={a} metric={metric} name={fileName('csv').replace('.csv', ' winch notes.csv')} /> : tab === 'table' ? <ResultTable a={a} metric={metric} name={fileName('csv')} /> : <DepthChart kind={tab} a={a} metric={metric} reference={tab === 'tension' ? ref : null} wp={d.op.wp_low_lb} field={tab === 'tension' ? d.field?.points : undefined} />}
+            {tab === 'path' ? <WellPath survey={d.well.survey} /> : tab === 'checks' ? <Checks a={a} /> : tab === 'extra' ? <ExtraTab d={shown} a={a} set={set} canEdit={canEdit} /> : tab === 'sens' ? <SensitivityTab d={d} set={set} canEdit={canEdit} /> : tab === 'field' ? <FieldTab d={d} set={set} canEdit={canEdit} runId={run.id} dirty={dirty} country={run.country} /> : tab === 'notes' ? <WinchNotes a={a} metric={metric} name={fileName('csv').replace('.csv', ' winch notes.csv')} /> : tab === 'table' ? <ResultTable a={a} metric={metric} name={fileName('csv')} /> : <DepthChart kind={tab} a={a} metric={metric} reference={tab === 'tension' ? ref : null} wp={d.op.wp_low_lb} field={points} />}
           </Card>}
           {k && <Card className="p-4 text-sm"><h2 className="label-caps mb-2 text-text-muted">Assumed</h2><ul className="list-disc space-y-0.5 pl-5 text-text-muted">{a.notes.map((t) => <li key={t}>{t}</li>)}</ul>
             <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3"><Button size="sm" loading={busy} onClick={doSpecial}>Least string weight and weak point</Button>
@@ -403,8 +409,8 @@ function StringView({ d, set, canEdit, runId }: { d: RunData; set: (p: Partial<R
 /* ------------------------------------------------------------------ the chart: depth down, the value across */
 interface Line { label: string; color: string; dash?: string; pts: { x: number; y: number }[] }
 const nice = (span: number) => { const s = 10 ** Math.floor(Math.log10(span / 5 || 1)); return [1, 2, 5, 10].map((m) => m * s).find((m) => span / m <= 7) ?? s * 10; };
-function DepthChart({ kind, a, metric, reference, wp, field }: { field?: RunData['field'] extends infer F ? F extends { points: infer P } ? P : never : never; kind: 'tension' | 'head' | 'stretch'; a: RunAnswer; metric: boolean; reference: { name: string; rows: RprRecord[] } | null; wp: number | null }) {
-  const [hover, setHover] = useState<number | null>(null);
+function DepthChart({ kind, a, metric, reference, wp, field }: { field?: FieldPoint[]; kind: 'tension' | 'head' | 'stretch'; a: RunAnswer; metric: boolean; reference: { name: string; rows: RprRecord[] } | null; wp: number | null }) {
+  const [hover, setHover] = useState<number | null>(null), dots = field ?? [];
   const rows = a.result!.rows, f = (kg: number) => (metric ? kg : kgToLb(kg)), dep = (m: number) => (metric ? m : mToFt(m)), fu = metric ? 'kgf' : 'lb', du = metric ? 'm' : 'ft', lb = (v: number) => (metric ? v * 0.45359237 : v);
   const mk = (label: string, color: string, g: (r: (typeof rows)[number]) => number, dash?: string): Line => ({ label, color, dash, pts: rows.map((r) => ({ x: g(r), y: dep(r.D) })) });
   const lines = kind === 'tension' ? [mk('Running in', 'var(--color-chart-4)', (r) => f(r.rih)), mk('Pulling out', 'var(--color-chart-1)', (r) => f(r.pooh))]
@@ -414,7 +420,7 @@ function DepthChart({ kind, a, metric, reference, wp, field }: { field?: RunData
   const marks = kind === 'tension' ? [{ x: lb(a.kpis!.limit_lb), label: 'Working limit', color: 'var(--color-chart-3)' }] : kind === 'head' && wp ? [{ x: lb(wp), label: 'Weak point low', color: 'var(--color-chart-3)' }] : [];
   const band = kind === 'tension' ? a.result!.limits : null;
   const W = 760, H = 520, L = 62, T = 34, Rr = 16, B = 14;
-  const xs = [...lines, ...refs].flatMap((l) => l.pts.map((p) => p.x)).concat(marks.map((m) => m.x), (field ?? []).map((p) => lb(p.lb)), band ? band.map((b) => f(b.poohHi)) : []);
+  const xs = [...lines, ...refs].flatMap((l) => l.pts.map((p) => p.x)).concat(marks.map((m) => m.x), dots.map((p) => lb(p.lb)), band ? band.map((b) => f(b.poohHi)) : []);
   const lo = Math.min(0, ...xs), hi = Math.max(1e-6, ...xs) * 1.06, dm = Math.max(1, ...[...lines, ...refs].flatMap((l) => l.pts.map((p) => p.y)));
   const X = (v: number) => L + ((v - lo) / (hi - lo)) * (W - L - Rr), Y = (v: number) => T + (v / dm) * (H - T - B);
   const sx = nice(hi - lo), sy = nice(dm), path = (pts: { x: number; y: number }[]) => pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.x).toFixed(1)} ${Y(p.y).toFixed(1)}`).join('');
@@ -430,12 +436,12 @@ function DepthChart({ kind, a, metric, reference, wp, field }: { field?: RunData
         {band && <path d={`${path(band.map((b) => ({ x: f(b.poohLo), y: dep(b.D) })))}${path([...band].reverse().map((b) => ({ x: f(b.poohHi), y: dep(b.D) }))).replace('M', 'L')}Z`} fill="var(--color-chart-1)" opacity="0.15" />}
         {marks.map((m) => <g key={m.label}><line x1={X(m.x)} x2={X(m.x)} y1={T} y2={H - B} stroke={m.color} strokeWidth="2" strokeDasharray="8 4" /><text x={X(m.x) - 5} y={H - B - 8} textAnchor="end" fontSize="11" className="fill-text-muted">{m.label} {n0(m.x)}</text></g>)}
         {[...refs, ...lines].map((l) => <path key={l.label} d={path(l.pts)} fill="none" stroke={l.color} strokeWidth="2" strokeDasharray={l.dash} opacity={l.dash ? 0.75 : 1} />)}
-        {(['in', 'out'] as const).map((k) => fieldLine(field, k).map((p, i) => <circle key={`${k}${i}`} cx={X(lb(p.lb))} cy={Y(metric ? p.ft * 0.3048 : p.ft)} r="3" fill="none" strokeWidth="1.5" stroke={k === 'in' ? 'var(--color-chart-4)' : 'var(--color-chart-1)'} />))}
+        {(['in', 'out'] as const).map((k) => dots.filter((p) => p.dir === k).map((p, i) => <circle key={`${k}${i}`} cx={X(lb(p.lb))} cy={Y(metric ? p.ft * 0.3048 : p.ft)} r="3" fill="none" strokeWidth="1.5" stroke={k === 'in' ? 'var(--color-chart-4)' : 'var(--color-chart-1)'} />))}
         {at !== null && <g pointerEvents="none"><line x1={L} x2={W - Rr} y1={Y(lines[0].pts[at].y)} y2={Y(lines[0].pts[at].y)} stroke="var(--color-text-muted)" strokeDasharray="3 3" />{lines.map((l) => <circle key={l.label} cx={X(l.pts[at].x)} cy={Y(l.pts[at].y)} r="4" fill={l.color} stroke="var(--color-surface)" strokeWidth="2" />)}</g>}
       </svg>
       <figcaption className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         {lines.map((l) => <span key={l.label} className="inline-flex items-center gap-1.5"><span aria-hidden className="h-0.5 w-5" style={{ background: l.color }} />{l.label}</span>)}
-        {band && <span className="text-text-subtle">Shaded: pulling out over the friction and density band</span>}{refs.length > 0 && <span className="text-text-subtle">Dashed: {reference!.name}</span>}{!!field?.length && <span className="text-text-subtle">Circles: weights of the real run</span>}
+        {band && <span className="text-text-subtle">Shaded: pulling out over the friction and density band</span>}{refs.length > 0 && <span className="text-text-subtle">Dashed: {reference!.name}</span>}{!!field?.length && <span className="text-text-subtle">Circles: weights read on real runs</span>}
         <span className="ml-auto font-mono text-text-muted">{at !== null ? `${n0(lines[0].pts[at].y)} ${du}: in ${dec(lines[0].pts[at].x)}, out ${dec(lines[1].pts[at].x)} ${unit}` : `${unit} across, ${du} down`}</span>
       </figcaption>
     </figure>

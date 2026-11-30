@@ -1,18 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileDown, FileUp, Plus, Trash2 } from 'lucide-react';
+import { FileDown, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { guessChannels, isTdat, parseTdat, tdatTable } from '../../shared/lineminder';
-import { applyDefaults, emptyRun, pickDefaults, SENS_PARAMS, type FieldPoint, type FluidRow, type RunAnswer, type RunData, type RunDefaults, type RunOp, type SensParam, type SensSetup } from '../../shared/runPredictor/runData';
-import { FIT_MAX, SENS_LABEL, fieldPoints, fitFriction, runExtra, sensitivity, withParam, type FrictionFit, type SensRow } from '../../shared/runPredictor/runExtra';
-import { UNIT_DEPTH, UNIT_TENSION, buildSamples, guessMapping, mappingProblems, median, parseTable, type Mapping, type Table } from '../../shared/winchData';
-import { splitRuns, steadySamples } from '../../shared/winchRuns';
-import { api, apiRaw, saveFile } from '../api';
+import { applyDefaults, emptyRun, pickDefaults, SENS_PARAMS, type FluidRow, type RunAnswer, type RunData, type RunDefaults, type RunOp, type SensParam, type SensSetup } from '../../shared/runPredictor/runData';
+import { SENS_LABEL, runExtra, sensitivity, type SensRow } from '../../shared/runPredictor/runExtra';
+import { api, saveFile } from '../api';
 import { Dialog } from '../components/Dialog';
 import { Banner, Button, Field, Skeleton, cx, inputClass } from '../components/ui';
 import { FluidTable, NumCell } from './WellData';
 
 // The rest of the Run Predictor (6z.82): more inputs, jars and limits, what the answer depends on, the friction of a real
-// job, and the defaults.
+// job, and the defaults. The real runs are in RunField.tsx.
 
 const n0 = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : (Math.round(v) || 0).toLocaleString('en-US'));
 type Set = (p: Partial<RunData>) => void;
@@ -125,60 +122,6 @@ function ListInput({ id, v, n, off, on }: { id: string; v: number[]; n: number; 
   const [t, setT] = useState(listText(v));
   return <input id={id} className={inputClass} disabled={off} value={t} onChange={(e) => setT(e.target.value)} onBlur={() => { const x = readList(t, n); if (x.length && listText(x) !== listText(v)) on(x); else setT(listText(v)); }} />;
 }
-
-// ---- friction of a real job
-interface Read { name: string; t: Table; m: Mapping }
-const readWinch = (name: string, buf: ArrayBuffer): Read => {
-  let t: Table;
-  if (isTdat(buf)) { const f = parseTdat(buf), g = guessChannels(f); if (g.depth < 0 || g.tension < 0) throw new Error('The recording has no depth or no tension channel'); t = tdatTable(f, { channels: [g.depth, g.tension, ...(g.speed >= 0 ? [g.speed] : [])] }); } else t = parseTable(new TextDecoder().decode(buf));
-  if (!t.data.length) throw new Error(`${name} has no rows of numbers`);
-  return { name, t, m: guessMapping(t) };
-};
-export function FieldTab({ d, set, canEdit }: { d: RunData; set: Set; canEdit: boolean }) {
-  const [file, setFile] = useState<Read | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(''), [run, setRun] = useState(0), [fit, setFit] = useState<{ of: RunData; f: FrictionFit } | null>(null);
-  const atts = useQuery({ queryKey: ['attachments', 'job', d.job_id], queryFn: () => api<{ files: { id: string; file_name: string; note: string | null }[] }>(`/attachments/job/${d.job_id}`), enabled: !!d.job_id, retry: false });
-  const winch = (atts.data?.files ?? []).filter((f) => (f.note ?? '').startsWith('Winch data file'));
-  const take = async (name: string, get: () => Promise<ArrayBuffer>) => { setErr(''); setBusy(name); try { setFile(readWinch(name, await get())); setRun(0); } catch (e) { setErr((e as Error).message); } finally { setBusy(''); } };
-  const read = useMemo(() => {
-    if (!file) return null;
-    try { const bad = mappingProblems(file.t, file.m); if (bad.length) return { bad, runs: [], S: [] }; const S = buildSamples(file.t, file.m); return { bad: [] as string[], S, runs: splitRuns(S) }; } catch (e) { return { bad: [(e as Error).message], runs: [], S: [] }; }
-  }, [file]);
-  const use = () => {
-    const r = read!.runs[run], S = r ? read!.S.slice(r.i0, r.i1 + 1) : read!.S, gap = median(S.slice(1, 400).map((x, i) => x.t - S[i].t)), points = fieldPoints(steadySamples(S, { windowSec: Math.max(5, (gap || 0) * 4) }));   // a slow recording needs a longer window to see the movement
-    if (points.length < 6) { setErr('Too few steady readings in that run'); return; }
-    set({ field: { name: `${file!.name}${read!.runs.length > 1 ? `, run ${run + 1}` : ''}`, points } }); setFile(null);
-  };
-  const pts = d.field?.points ?? [], now = fit?.of === d ? fit.f : null;
-  const doFit = () => { setBusy('fit'); setErr(''); setTimeout(() => { try { setFit({ of: d, f: fitFriction(d, pts) }); } catch (e) { setErr((e as Error).message); } finally { setBusy(''); } }, 30); };
-  const apply = (f: FrictionFit) => { let x = d; if (f.in && !f.in.atEdge) x = withParam(x, 'friction_in', f.in.mu); if (f.out && !f.out.atEdge) x = withParam(x, 'friction_out', f.out.mu); set({ friction: { ...x.friction, factor: 1 } }); };
-  const col = (id: string, label: string, v: number, on: (n: number) => void) => <Field id={id} label={label}><select id={id} className={inputClass} value={v} onChange={(e) => on(Number(e.target.value))}>{file!.t.header.map((h, i) => <option key={i} value={i}>{h || `Column ${i + 1}`}</option>)}</select></Field>;
-  return (
-    <div className="space-y-5 text-sm">
-      <p className="text-xs text-text-muted">Put the weights of a real run on the chart, and find the friction that brings the prediction closest to them. Nothing changes until you apply it.</p>
-      {err && <Banner tone="danger">{err}</Banner>}
-      {canEdit && <section><Head t="Winch file">Lineminder recording, CSV or text.{d.job_id ? ' The files kept on the job’s Closure are listed.' : ''}</Head>
-        <div className="flex flex-wrap gap-2"><label className="inline-flex h-(--layout-control-sm) cursor-pointer items-center gap-1.5 rounded-md border border-border-strong bg-surface-2 px-3 text-xs font-semibold focus-within:outline-2 focus-within:outline-focus hover:bg-surface-3"><FileUp aria-hidden className="size-3.5" />Choose a file<input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void take(f.name, () => f.arrayBuffer()); }} /></label>
-          {winch.map((f) => <Button key={f.id} size="sm" loading={busy === f.file_name} onClick={() => void take(f.file_name, async () => { const r = await apiRaw(`/attachments/job/${d.job_id}/${f.id}`); if (!r.ok) throw new Error('The file could not be read'); return r.arrayBuffer(); })}>{f.file_name}</Button>)}</div></section>}
-      {file && read && <section className="rounded-md border border-border p-3"><p className="mb-2 font-semibold">{file.name}</p>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{col('fd-d', 'Depth', file.m.depth, (depth) => setFile({ ...file, m: { ...file.m, depth } }))}
-          <Field id="fd-du" label="Depth unit"><select id="fd-du" className={inputClass} value={file.m.depthUnit} onChange={(e) => setFile({ ...file, m: { ...file.m, depthUnit: e.target.value as Mapping['depthUnit'] } })}>{Object.keys(UNIT_DEPTH).map((u) => <option key={u}>{u}</option>)}</select></Field>
-          {col('fd-t', 'Weight', file.m.tension, (tension) => setFile({ ...file, m: { ...file.m, tension } }))}
-          <Field id="fd-tu" label="Weight unit"><select id="fd-tu" className={inputClass} value={file.m.tensionUnit} onChange={(e) => setFile({ ...file, m: { ...file.m, tensionUnit: e.target.value as Mapping['tensionUnit'] } })}>{Object.keys(UNIT_TENSION).map((u) => <option key={u}>{u}</option>)}</select></Field></div>
-        {read.bad.length > 0 ? <div className="mt-2"><Banner tone="warning">{read.bad.join('; ')}.</Banner></div> : <div className="mt-3 flex flex-wrap items-end gap-3">
-          {read.runs.length > 1 && <Field id="fd-r" label="Run"><select id="fd-r" className={inputClass} value={run} onChange={(e) => setRun(Number(e.target.value))}>{read.runs.map((r, i) => <option key={i} value={i}>Run {r.n}, to {n0(r.maxD)} ft</option>)}</select></Field>}
-          <span className="text-xs text-text-muted">{n0(read.S.length)} readings{read.runs.length === 1 ? `, to ${n0(read.runs[0].maxD)} ft` : read.runs.length ? '' : ', no full run found'}</span><span className="flex-1" /><Button variant="ghost" size="sm" onClick={() => setFile(null)}>Cancel</Button><Button variant="primary" size="sm" onClick={use}>Use these weights</Button></div>}</section>}
-      {pts.length > 0 ? <section><Head t="On the chart" /><p className="mb-2">{d.field!.name}: {pts.length} points, one each 100 ft and direction. {canEdit && <Button size="sm" variant="ghost" onClick={() => set({ field: undefined })}>Take them off</Button>}</p>
-        <Button loading={busy === 'fit'} onClick={doFit}>Find the friction</Button>
-        {now && <div className="mt-3 space-y-2" role="status">
-          <Grid min="34rem" heads={['', 'Points', 'Friction now', 'Friction found', 'Off now lb', 'Off then lb']} rows={([['Running in', now.in], ['Pulling out', now.out]] as const).map(([l, f]) => (f ? [l, f.used, f.now, <b key="m">{f.mu.toFixed(3)}</b>, n0(f.rmsNow), n0(f.rmsFit)] : [l, '—', '—', 'Too few points below the kick-off', '—', '—']))} />
-          {[now.in, now.out].some((f) => f?.atEdge) && <Banner tone="warning">The friction found is at the edge of the range (0 to {FIT_MAX}): something else is different, such as the weight, the pressure or the fluid. It is not applied.</Banner>}
-          {now.stuffing && <p>In the straight hole above: the stuffing box looks like <b className="font-mono">{n0(now.stuffing.sbf)} lb</b>, and the weight indicator reads <b className="font-mono">{now.stuffing.offset > 0 ? '+' : ''}{n0(now.stuffing.offset)} lb</b> off, from {now.stuffing.points} points.</p>}
-          {canEdit && <div className="flex flex-wrap gap-2"><Button variant="primary" size="sm" disabled={![now.in, now.out].some((f) => f && !f.atEdge)} onClick={() => apply(now)}>Apply the friction</Button>{now.stuffing && <Button size="sm" onClick={() => set({ op: { ...d.op, sbf_rih_lb: now.stuffing!.sbf, sbf_pooh_lb: now.stuffing!.sbf } })}>Apply the stuffing box</Button>}</div>}
-        </div>}</section> : <p className="text-text-muted">No weights yet.</p>}
-    </div>
-  );
-}
-export const fieldLine = (pts: FieldPoint[] | undefined, dir: 'in' | 'out') => (pts ?? []).filter((p) => p.dir === dir);
 
 // ---- defaults: the country's, set by an admin; what is changed here stays with this prediction and its job
 interface Defaults { defaults: RunDefaults | null; country: string | null; canSet: boolean }

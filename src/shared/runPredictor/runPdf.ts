@@ -9,6 +9,7 @@ import { diagramPage } from '../diagramPdf';
 import { DEFAULT_PARTS, NOT_VALIDATED, type ReportPart } from './reportParts';
 import { ENGINE_VERSION, smallestBore, surveyColumns, surveyTotals, waterShare, wireDefaults, workingLimitLb, type RunAnswer, type RunData, type RunSpecial } from './runData';
 import { SENS_LABEL, runExtra, sensitivity } from './runExtra';
+import { blindCheck, fieldAdvice, fitRun, together } from './fieldFit';
 import { overpull, type Check, type Level } from './runStatus';
 import type { ResultRow, WirePoint } from './types';
 import { kgToLb, mToFt } from './units';
@@ -253,9 +254,21 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
     const body = r.map((q) => [String(q.a), ...(z.b ? [String(q.b ?? '-')] : []), whole(q.reach), whole(q.minIn), whole(q.minTension), whole(q.maxOut), q.maxPct.toFixed(1), whole(q.headIn), q.overpull === null ? '-' : whole(q.overpull)]), n = z.b ? 9 : 8;
     table('What the answer depends on', [lab(z.a), ...(z.b ? [lab(z.b)] : []), 'Deepest ft', 'Lowest in', 'Lowest on wire', 'Highest out', '% of MBL', 'Head in', 'Overpull'], Array<number>(n).fill(1 / n), body);
   }
-  if (on.has('field') && d.field) {
-    page(); title('Weights of a real run'); p.para(d.field.name, { size: 9 });
-    chart('Surface weight, prediction and real run', [line('Running in', BLUE, (q) => lb(q.rih)), line('Pulling out', LEAF, (q) => lb(q.pooh)), ...(['in', 'out'] as const).map((k1): Line => ({ label: k1 === 'in' ? 'Real run, in' : 'Real run, out', color: k1 === 'in' ? BLUE : LEAF, dots: true, pts: d.field!.points.filter((q) => q.dir === k1 && q.ft <= depth).map((q) => [q.lb, q.ft] as Pt) }))], 'Surface weight (lb)', { h: 420 });
+  if (on.has('field') && d.real?.length) {
+    const runs = d.real.filter((r) => !r.off), fits = runs.map((r) => fitRun(d, r)), all = together(fits), blind = blindCheck(d, runs, fits);
+    const num = (v: number | null | undefined) => (v === null || v === undefined ? '-' : (v > 0 ? '+' : '') + whole(v)), rng = (q: { mid: number; lo: number; hi: number } | null, dec: number) => (q ? `${q.mid.toFixed(dec)} (${q.lo.toFixed(dec)} to ${q.hi.toFixed(dec)})` : '-');
+    page(); title('Weights of real runs');
+    const dots = (k1: 'in' | 'out'): Line => ({ label: k1 === 'in' ? 'Read running in' : 'Read pulling out', color: k1 === 'in' ? BLUE : LEAF, dots: true, pts: runs.flatMap((r) => r.points.filter((q) => q.dir === k1 && q.ft <= depth).filter((_, i, v) => v.length * runs.length < 600 || i % Math.ceil((v.length * runs.length) / 600) === 0).map((q) => [q.lb, q.ft] as Pt)) });
+    chart('Surface weight, prediction and read', [line('Running in', BLUE, (q) => lb(q.rih)), line('Pulling out', LEAF, (q) => lb(q.pooh)), dots('in'), dots('out')], 'Surface weight (lb)', { h: 300 });
+    for (const t of fieldAdvice(all, blind)) p.para(`Check: ${t}.`, { size: 8.5, color: AMBER, gap: 2 });
+    table('What each run gave', ['Run', 'Points', 'Off, now', 'After', 'Scale', 'Zero lb', 'Box lb', 'Mu in', 'Mu out', 'Drag'], [0.28, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08],
+      [...fits.map((q) => [q.name, String(q.points), q.straight ? whole(q.straight.rmsNow) : '-', q.straight ? whole(q.straight.rmsFit) : '-', q.straight?.scaled ? q.straight.scale.toFixed(3) : '-', num(q.straight?.zero), q.straight?.sbf === null || !q.straight ? '-' : whole(q.straight.sbf), q.in ? (q.in.atEdge ? 'at limit' : q.in.mu.toFixed(3)) : '-', q.out ? (q.out.atEdge ? 'at limit' : q.out.mu.toFixed(3)) : '-', q.drag ? (q.drag.atEdge ? 'at limit' : q.drag.factor.toFixed(2)) : '-'])]);
+    p.para('Off, now and After: how far the readings in the straight hole are from the prediction, lb. Scale, Zero and Box: the weight indicator and the stuffing box. Mu: the friction found below, with those taken out.', { size: 7.5, color: GREY, gap: 2 });
+    pairs([['Indicator scale', rng(all.scale, 3)], ['Stuffing box, lb', rng(all.sbf, 0)], ['Friction in', rng(all.in, 3)], ['Friction out', rng(all.out, 3)], ['Zero, lb', rng(all.zero, 0)], ['Drag while pumping', rng(all.drag, 2)]]);
+    table('Read less predicted, lb', ['Run', 'Part of the well', 'ft', 'In, now', 'Out, now', 'In, after', 'Out, after'], [0.28, 0.2, 0.16, 0.09, 0.09, 0.09, 0.09], fits.flatMap((q) => q.zones.map((z) => [q.name, z.label, `${whole(z.from)} to ${whole(z.to)}`, num(z.inNow), num(z.outNow), num(z.inFit), num(z.outFit)])), 7.5);
+    if (blind.length) table('Each run predicted from the others, pulling out', ['Run', 'Off as planned', 'Off as found', 'Highest read', 'Highest planned', 'Highest found'], [0.35, 0.13, 0.13, 0.13, 0.13, 0.13], blind.map((q) => [q.name, whole(q.rmsPlan), whole(q.rmsFound), whole(q.read), whole(q.plan), q.found < q.read ? `*${whole(q.found)}` : whole(q.found)]));
+    const notes = [...new Set(fits.flatMap((q) => q.notes))];
+    if (notes.length) p.para(`${notes.join('. ')}.`, { size: 7.5, color: GREY, gap: 2 });
   }
 
   // ==== winch operator's notes

@@ -314,7 +314,7 @@ export async function writeZcz(d: RunData, o: { name: string; by: string; at?: D
     FieldData: own(FIELD_DATA), RiserlessJar: own(RISERLESS_JAR), Pumpdown: own(PUMPDOWN), SensitivitySetting: own({ Mode: 2, PlotGraph: false, PrimaryParameter: 0, SensitivityParam: own(SENSITIVITY), SensitivityMatrix: [] }), Graphs: [],
     Scenarios: [scenario('in', 1), scenario('out', 2)], PipeFluids: [], WellFluids: wellFluids, ForceBuckledTubings: [], ModifiedDatas: [], SaveModifiedDatas: true, Id: fId, ...meta(title, 0, false) };
   if (P.pump.length) notes.push('The table of wellhead pressure by pump rate is not written');
-  if (d.field) notes.push('The real weights are not written');
+  if (d.real?.length) notes.push('The real weights are not written');
   if (d.sens) notes.push('The sensitivity is not written');
   const so = SCENARIO_OPTIONS, sd = SITE_DATA, sown = <T extends object>(v: T) => ({ Id: scId, ...v });
   const project = { ProjectScenarios: [{ Reel_Id: null, ToolString_Id: stringId, ToolString: string, Well_Id: wellId, Well: well, CT_Id: null, JP_Id: null, WL_Id: wireId, WL: wire, ProjectScenarioFluids: [], Force: force,

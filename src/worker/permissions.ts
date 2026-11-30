@@ -125,12 +125,12 @@ export const WRITE_RULES: { method: string; re: RegExp; menu: string; action: ke
   { method: 'PUT', re: /^\/api\/utilities\/[^/]+(\/state)?$/, menu: 'utilities', action: 'edit' },
   { method: 'DELETE', re: /^\/api\/utilities\/[^/]+(\/files\/[^/]+)?$/, menu: 'utilities', action: 'edit' },
   // Run Predictor and Well Data (6z.78): deleting is checked in the route; a job's well needs the Preparation right there
-  { method: 'POST', re: /^\/api\/run-predictor(\/wells|\/[^/]+\/(duplicate|exported))?$/, menu: 'utilities', action: 'edit' },
+  { method: 'POST', re: /^\/api\/run-predictor(\/wells|\/learned|\/[^/]+\/(duplicate|exported))?$/, menu: 'utilities', action: 'edit' },
   // the report is a read that is sent as a POST: the parts are in the body
   { method: 'POST', re: /^\/api\/run-predictor\/[^/]+\/report$/, menu: 'utilities', action: 'view' },
   { method: 'PUT', re: /^\/api\/run-predictor\/job-well\/[^/]+$/, menu: 'jobs', action: 'edit' },
   { method: 'PUT', re: /^\/api\/run-predictor\/(wells\/)?[^/]+$/, menu: 'utilities', action: 'edit' },
-  { method: 'DELETE', re: /^\/api\/run-predictor\/(wells\/)?[^/]+$/, menu: 'utilities', action: 'edit' },
+  { method: 'DELETE', re: /^\/api\/run-predictor\/((wells|learned)\/)?[^/]+$/, menu: 'utilities', action: 'edit' },
   // lessons and best practices (6z.57): who starts, edits, reviews and approves is checked in the route (Knowledge Hub
   // approvers and admins start them; the chosen reviewer and approver act on them), so the menu's view right is enough
   { method: 'POST', re: /^\/api\/lessons(\/[^/]+(\/(pictures|analyse|arrange|template|submit|review|approve|send-back|revise))?)?$/, menu: 'utilities', action: 'view' },

@@ -24,7 +24,7 @@ export const REPORT_PARTS = [
   { key: 'overpull_chart', group: 'Graphs', label: 'Lowest tension and overpull' },
   { key: 'path', group: 'Graphs', label: 'Well path drawing' },
   { key: 'sens', group: 'Graphs', label: 'Sensitivity' },
-  { key: 'field', group: 'Graphs', label: 'Weights of a real run' },
+  { key: 'field', group: 'Graphs', label: 'Weights of real runs' },
   { key: 'notes', group: 'Winch', label: 'Winch operator’s notes' },
   { key: 'operation', group: 'Input data', label: 'Operation' },
   { key: 'options', group: 'Input data', label: 'Limits and how it is worked out' },
@@ -58,6 +58,6 @@ export function emptyParts(d: RunData): ReportPart[] {
   if (!d.tools.some((t) => t.jar_low_lb)) out.push('jars');
   if (o.read_lb === null) out.push('read');
   if (!d.sens) out.push('sens');
-  if (!d.field) out.push('field');
+  if (!d.real?.length) out.push('field');
   return out;
 }

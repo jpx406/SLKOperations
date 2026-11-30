@@ -4,6 +4,7 @@ import { copyName } from '../shared/utilities';
 import { ENGINE_VERSION, applyDefaults, cleanRun, cleanWell, emptyRun, pickDefaults, predict, runFromJob, runSpecial, surveyTotals, toTool, type JobForRun, type WellData } from '../shared/runPredictor/runData';
 import { DEFAULT_PARTS, readParts } from '../shared/runPredictor/reportParts';
 import { runPdf } from '../shared/runPredictor/runPdf';
+import { cleanLearned, lineOf, type LearnedRow } from '../shared/runPredictor/learned';
 import { applyZcz, type ZczPart } from '../shared/runPredictor/zcz';
 import { riyadhStamp } from '../shared/dates';
 import type { AppBindings, AuthedUser, Env } from './env';
@@ -180,6 +181,42 @@ runPredictor.put('/defaults', async (c) => {
     c.env.DB.prepare('INSERT INTO run_defaults (id, data, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated_by = excluded.updated_by, updated_at = excluded.updated_at').bind(id, JSON.stringify(d), u.username, now()),
     audit(c.env, u, 'edit', 'run_defaults', id, `Run Predictor: the defaults of ${country} saved (friction ${d.friction.wire} in, ${d.friction.wire_out} out)`),
   ]);
+  return c.json({ ok: true });
+});
+
+// ---- learned from real runs (6z.85) -----------------------------------------------------------------------------------
+
+runPredictor.get('/learned', async (c) => {
+  const u = c.get('user'), country = newCountry(u, c.req.query('country') ?? c.req.header('X-SLK-Country'));
+  if (!country) return c.json({ rows: [] });
+  const { results } = await c.env.DB.prepare(`SELECT l.id, l.run_id, l.name, l.well, l.line, l.unit, l.field, l.runs, l.updated_at, l.created_by, coalesce(p.full_name, l.updated_by) AS updated_by_name
+    FROM run_learned l LEFT JOIN user_roles p ON p.username = l.updated_by WHERE l.country = ? ORDER BY l.updated_at DESC LIMIT 500`).bind(country).all<Record<string, string>>();
+  return c.json({ rows: results.map(({ created_by, runs, ...r }) => ({ ...r, runs: cleanLearned(parse(runs)), canDelete: mayDelete(u, created_by) })) as unknown as LearnedRow[] });
+});
+/** Keeps what the runs of a saved prediction gave: { run_id, runs }. Keeping again replaces it. */
+runPredictor.post('/learned', async (c) => {
+  const u = c.get('user'), b = await readBody(c), r = await findRun(c.env, u, text(b?.run_id, 60));
+  if (!r) return c.json({ error: 'Prediction not found' }, 404);
+  const runs = cleanLearned(b?.runs), clean = cleanRun(parse(r.data));
+  if ('error' in clean || !clean.data.real?.length) return c.json({ error: 'Save the prediction with its real runs first' }, 409);
+  if (!runs.length) return c.json({ error: 'No run gave a value to keep' }, 400);
+  if (runs.length > clean.data.real.length) return c.json({ error: 'There are more values than runs. Reload the page' }, 400);
+  const d = clean.data, line = lineOf(d.wire);
+  if (!line || !(d.facts.field.trim() || d.facts.unit_number.trim())) return c.json({ error: 'Fill in the line, and the field or the unit, first' }, 400);
+  const at = now();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO run_learned (id, country, run_id, name, well, line, unit, field, runs, created_by, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (run_id) WHERE run_id IS NOT NULL DO UPDATE SET name = excluded.name, well = excluded.well, line = excluded.line, unit = excluded.unit, field = excluded.field, runs = excluded.runs, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+      .bind(crypto.randomUUID(), r.country, r.id, r.name, d.facts.well, line, d.facts.unit_number, d.facts.field, JSON.stringify(runs), u.username, u.username, at),
+    audit(c.env, u, 'edit', 'run_learned', r.id, `Run Predictor: values from ${runs.length} real run${runs.length === 1 ? '' : 's'} of “${r.name}” kept (${line}${d.facts.field ? `, ${d.facts.field}` : ''})`),
+  ]);
+  return c.json({ ok: true, runs: runs.length });
+});
+runPredictor.delete('/learned/:id', async (c) => {
+  const u = c.get('user'), r = await c.env.DB.prepare('SELECT id, name, created_by FROM run_learned WHERE id = ? AND country IN (SELECT value FROM json_each(?))').bind(c.req.param('id'), scope(u)).first<{ id: string; name: string; created_by: string }>();
+  if (!r) return c.json({ error: 'Not found' }, 404);
+  if (!mayDelete(u, r.created_by)) return c.json({ error: 'Only whoever kept the values, or an admin, can delete them' }, 403);
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_learned WHERE id = ?').bind(r.id), audit(c.env, u, 'delete', 'run_learned', r.id, `Run Predictor: values from the real runs of “${r.name}” deleted`)]);
   return c.json({ ok: true });
 });
 

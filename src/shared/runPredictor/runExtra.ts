@@ -3,7 +3,7 @@
 // job. ft, lb and bpm outside; the engine's metric inside. Client safe.
 import { calculate, depthGrid, solver, type Solver } from './engine';
 import type { RunPredictorInput } from './types';
-import { toEngine, workingLimitLb, type FieldPoint, type RunData, type SensParam, type SensSetup } from './runData';
+import { toEngine, workingLimitLb, type RunData, type SensParam, type SensSetup } from './runData';
 import { ftToM, kgToLb, lbToKg, mToFt, whpForceKgf } from './units';
 
 const BBL = 0.158987294928, lb = kgToLb, ft = mToFt;
@@ -140,44 +140,6 @@ export function sensitivity(d: RunData, set: SensSetup): SensRow[] {
     const top = Math.max(...r.rows.map((q) => q.pooh + Math.max(0, q.whpOut - inp.op.sbfPooh)));
     return { a, b, reach: deepest(inp, S, true).depth, minIn: lb(r.minRih), minTension: lb(Math.min(...r.rows.map((q) => q.minIn))), maxOut: lb(r.maxPooh), maxPct: x.wire.mbl_lb ? (lb(top) / x.wire.mbl_lb) * 100 : 0, headIn: lb(last.rihHead), overpull: pick === null ? null : lb(pick - last.poohHead) };
   }));
-}
-
-// ---- the friction of a real job
-/** Steady samples of a winch file as one point each 100 ft and direction (the middle value). */
-export function fieldPoints(samples: { depth: number; ten: number; dir: string }[], step = 100): FieldPoint[] {
-  const bins = new Map<string, { ft: number[]; lb: number[] }>();
-  for (const s of samples) {
-    if (s.dir !== 'RIH' && s.dir !== 'POOH') continue;
-    const key = `${s.dir}|${Math.floor(s.depth / step)}`, b = bins.get(key) ?? { ft: [], lb: [] };
-    b.ft.push(s.depth); b.lb.push(s.ten); bins.set(key, b);
-  }
-  const mid = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2; };
-  return [...bins].filter(([, b]) => b.lb.length >= 3).map(([k, b]): FieldPoint => ({ ft: Math.round(mid(b.ft)), lb: Math.round(mid(b.lb)), dir: k.startsWith('RIH') ? 'in' : 'out' })).sort((x, y) => x.ft - y.ft).slice(0, 1200);
-}
-export interface FitSide { used: number; now: number; mu: number; rmsNow: number; rmsFit: number; atEdge: boolean }
-export interface FrictionFit { in: FitSide | null; out: FitSide | null; stuffing: { points: number; offset: number; sbf: number } | null }
-export const FIT_MAX = 0.5;
-/** The friction that brings the prediction closest to the weights read on the job, in and out on their own. Only points
- *  where the well is over `minInc` count: above them friction hardly matters. Those above give the weight indicator's offset
- *  and the stuffing box instead, when there are some both ways. */
-export function fitFriction(d: RunData, points: FieldPoint[], minInc = 5): FrictionFit {
-  const base = toEngine(d), S0 = solver(base), inc = (md: number) => S0.sv.at(md).inc, deep = (p: FieldPoint) => ftToM(p.ft) <= S0.sv.td && ftToM(p.ft) > S0.Ltool;
-  // friction matters below the first depth over the limit
-  let kick = Infinity; for (let md = 0; md <= S0.sv.td; md += 5) if (inc(md) > minInc) { kick = md; break; }
-  const side = (dir: 'in' | 'out'): FitSide | null => {
-    const use = points.filter((p) => p.dir === dir && deep(p) && ftToM(p.ft) > kick);
-    if (use.length < 3) return null;
-    const rms = (S: Solver) => Math.sqrt(use.reduce((a, p) => a + (lb(S.run(ftToM(p.ft), dir === 'in' ? -1 : 1).Tsurf) - p.lb) ** 2, 0) / use.length);
-    const at = (mu: number) => { const x = withParam(d, dir === 'in' ? 'friction_in' : 'friction_out', mu); x.friction.factor = 1; return rms(solver(toEngine(x))); };
-    let best = 0, low = Infinity;
-    for (let m = 0; m <= FIT_MAX + 1e-9; m += 0.05) { const v = at(m); if (v < low) { low = v; best = m; } }
-    for (const st of [0.01, 0.002]) { const c = best; for (let k = -5; k <= 5; k++) { const m = c + k * st; if (m < 0 || m > FIT_MAX) continue; const v = at(m); if (v < low) { low = v; best = m; } } }
-    best = Math.round(best * 1000) / 1000;
-    return { used: use.length, now: dir === 'in' ? d.friction.wire : d.friction.wire_out, mu: best, rmsNow: rms(S0), rmsFit: low, atEdge: best <= 0.001 || best >= FIT_MAX - 0.001 };
-  };
-  const top = points.filter((p) => deep(p) && ftToM(p.ft) <= kick && Number.isFinite(p.lb)), off = (dir: 'in' | 'out') => { const v = top.filter((p) => p.dir === dir).map((p) => p.lb - lb(S0.run(ftToM(p.ft), dir === 'in' ? -1 : 1).Tsurf)); return v.length >= 3 ? v.reduce((a, x) => a + x, 0) / v.length : null; };
-  const oi = off('in'), oo = off('out');
-  return { in: side('in'), out: side('out'), stuffing: oi === null || oo === null ? null : { points: top.length, offset: Math.round((oi + oo) / 2), sbf: Math.max(0, Math.round((d.op.sbf_rih_lb + d.op.sbf_pooh_lb) / 2 + (oo - oi) / 2)) } };
 }
 
 // ---- together, for the page and the report

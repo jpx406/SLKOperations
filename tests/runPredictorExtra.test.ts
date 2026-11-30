@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculate, depthGrid, eccentric, gasDensity, solver } from '../src/shared/runPredictor/engine';
 import { applyDefaults, cleanRun, emptyRun, pickDefaults, predict, toEngine, toTool, type FieldPoint, type RunData } from '../src/shared/runPredictor/runData';
-import { deepest, fieldPoints, fitFriction, inLimits, jarLoads, runAtDepth, runExtra, sensitivity, toolFit, weakPoint, withParam } from '../src/shared/runPredictor/runExtra';
+import { deepest, inLimits, jarLoads, runAtDepth, runExtra, sensitivity, toolFit, weakPoint, withParam } from '../src/shared/runPredictor/runExtra';
 import { ftToM, kgToLb, lbToKg, mToFt } from '../src/shared/runPredictor/units';
 
 const R = Math.PI / 180;
@@ -82,9 +82,9 @@ describe('more inputs', () => {
     expect(g.length).toBeLessThan(50); expect(predict(d).notes.join()).toMatch(/Checked from 2,000 ft/);
   });
   it('are read back as saved, cut to their range', () => {
-    const d = bent({ read_lb: 500, pump: [{ bpm: 2, psi: 300 }, { bpm: 0, psi: 100 }], ecc: 0.5, gas: true }, { fluids_out: [], sens: { a: 'whp', av: [0, 100], b: null, bv: [] }, field: { name: 'f', points: [{ ft: 100, lb: 50, dir: 'in' }] } });
+    const d = bent({ read_lb: 500, pump: [{ bpm: 2, psi: 300 }, { bpm: 0, psi: 100 }], ecc: 0.5, gas: true }, { fluids_out: [], sens: { a: 'whp', av: [0, 100], b: null, bv: [] }, real: [{ name: 'f', points: [{ ft: 100, lb: 50, dir: 'in' }] }] });
     const r = (cleanRun(JSON.parse(JSON.stringify(d))) as { data: RunData }).data;
-    expect(r.op).toEqual({ ...d.op, pump: [{ bpm: 0, psi: 100 }, { bpm: 2, psi: 300 }] }); expect([r.fluids_out, r.sens, r.field]).toEqual([d.fluids_out, d.sens, d.field]);
+    expect(r.op).toEqual({ ...d.op, pump: [{ bpm: 0, psi: 100 }, { bpm: 2, psi: 300 }] }); expect([r.fluids_out, r.sens, r.real]).toEqual([d.fluids_out, d.sens, d.real]);
     expect((cleanRun({ ...d, op: { ...d.op, ecc: 7, wp_factor_pct: 900 } }) as { data: RunData }).data.op).toMatchObject({ ecc: 1, wp_factor_pct: 100 });
     expect(cleanRun({ ...d, fluids_out: [{ top_ft: 0, bottom_ft: 10, density_pcf: 900 }] })).toHaveProperty('error');
   });
@@ -160,24 +160,6 @@ describe('what the answer depends on', () => {
     expect(rows[0].minTension).toBeGreaterThan(rows[2].minTension);
   });
   it('changes a copy, never the prediction', () => { const d = bent(), was = JSON.stringify(d); for (const k of ['depth', 'whp', 'density', 'flow_in', 'speed_in', 'force_in', 'mbl'] as const) withParam(d, k, 5); expect(JSON.stringify(d)).toBe(was); });
-});
-
-describe('the friction of a real job', () => {
-  const truth = bent({ siwhp_psi: 500, sbf_rih_lb: 40, sbf_pooh_lb: 40 }, { friction: { wire: 0.21, wire_out: 0.17, tools: 0.21, tools_out: 0.17, factor: 1 } }), S = solver(toEngine(truth));
-  const made = (off = 0): FieldPoint[] => Array.from({ length: 95 }, (_, i) => 300 + i * 100).flatMap((ft) => [{ ft, lb: kgToLb(S.run(ftToM(ft), -1).Tsurf) + off, dir: 'in' as const }, { ft, lb: kgToLb(S.run(ftToM(ft), 1).Tsurf) + off, dir: 'out' as const }]);
-  it('is found back from the weights it made', () => {
-    const d = bent({ siwhp_psi: 500, sbf_rih_lb: 40, sbf_pooh_lb: 40 }), f = fitFriction(d, made());
-    expect(f.in!.mu).toBeCloseTo(0.21, 2); expect(f.out!.mu).toBeCloseTo(0.17, 2); expect(f.in!.rmsFit).toBeLessThan(1); expect(f.in!.rmsNow).toBeGreaterThan(f.in!.rmsFit + 5); expect(f.stuffing).toMatchObject({ offset: 0, sbf: 40 });
-  });
-  it('the straight part gives the stuffing box and the indicator’s offset', () => { const f = fitFriction(bent({ siwhp_psi: 500, sbf_rih_lb: 20, sbf_pooh_lb: 20 }), made(15)); expect(f.stuffing).toMatchObject({ offset: 15, sbf: 40 }); });
-  it('says when it runs into the edge of the range, or has too few points', () => {
-    const f = fitFriction(bent({ siwhp_psi: 500, sbf_rih_lb: 40, sbf_pooh_lb: 40 }), made().map((p) => ({ ...p, lb: p.dir === 'out' ? p.lb + 2000 : p.lb })));
-    expect(f.out!.atEdge).toBe(true); expect(fitFriction(base(), made()).in).toBeNull();
-  });
-  it('takes the steady readings as one point each 100 ft and way', () => {
-    const s = [...Array.from({ length: 9 }, (_, i) => ({ depth: 100 + i, ten: 50 + i, dir: 'RIH' })), { depth: 150, ten: 900, dir: 'STOP' }, { depth: 120, ten: 1, dir: 'POOH' }];
-    expect(fieldPoints(s)).toEqual([{ ft: 104, lb: 54, dir: 'in' }]);
-  });
 });
 
 describe('defaults', () => {

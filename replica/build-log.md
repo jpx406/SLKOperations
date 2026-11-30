@@ -2227,3 +2227,17 @@ Against the four reports: ABQQ and both HZEM as before or closer by about 1 lb o
 - The index carries the company number both sample files have.
 
 **Verified:** `npm run check` (700 Node, 68 Worker tests); a real file read, written and read again gives the same inputs and answer, with every field of the original and no other (local test); in the preview: both files imported, one saved, exported and imported again, a wrong file refused, 1440 and 390 px, no console errors, no sideways scroll. **Not verified:** opening the file in Cerberus, which is not on this computer.
+
+## 6z.85 Run Predictor: real runs, from Benchmark and Lineminder, against the prediction
+
+- **Owner's request:** study adding logged Benchmark and Lineminder data to compare and adjust the coefficients, then build all five parts.
+- **Readers:** `benchmark.ts` reads the 2K backup (spaces or commas), DLOG and HOISLOG by the shape of each line. HOISLOG used to lose every row from 1,000 ft with no warning, on Winch data too. A Lineminder recording that starts with no depth is read.
+- **Staged fit (`fieldFit.ts`):** the straight hole first (indicator scale and zero, stuffing box), at the logged speeds, then the friction out and in. Jarring, stops and weights pumped with no pump log are left out. It refuses a log that does not fit the string, one with no straight hole, and a value at the limit. The scale and zero are said, never put into the friction. The old fit put all of it on friction: 0.50 in and 0.00 to 0.19 out on the ten runs below.
+- **Compare:** up to 12 runs, off by part of the well before and after, each run predicted from the others, on the page and in the report. A prediction with one run from before opens as it was (`field` becomes `real`).
+- **The plan stays:** applying keeps the planned friction, stuffing box and drag beside it, shows the planned weight, warns when the new one is lower, and can go back.
+- **Learned:** `run_learned` (migration 0047), by line, unit and field, shown from three runs up as a range. An admin can make them the country's defaults.
+- **Pump log (`pumpLog.ts`):** rate and pressure by time, several pumps added, date either way round, clock shift. Gives the friction in where not pumped and the drag where pumped.
+
+Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sources`, never committed): scale 0.87 (0.84 to 0.93), friction out 0.23 (0.17 to 0.28, Cerberus used 0.25), straight hole 121 to 310 lb off down to 23 to 71. Predicted from the others, 9 of 10 runs were closer than the plan, 7 of 10 came out under the highest weight read, by up to 278 lb, so the plan stays for the limits.
+
+**Verified:** `npm run check` (725 Node, 69 Worker tests); 15 real Benchmark files and 40 Lineminder files read; in the preview: two Benchmark files joined, runs found, a pump log laid on them, fit, apply, back, keep, learned, the default asked before it is set; 1440 and 390 px, no console errors, no sideways scroll; the report's text read. **Not verified:** friction in and drag on a real pump log (none matches a winch log here), a real Lineminder run with its tool string, a metric Benchmark log (none here), the look of the report page.

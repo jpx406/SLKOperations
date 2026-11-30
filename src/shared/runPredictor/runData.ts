@@ -65,7 +65,13 @@ export interface RunOp {
 /** Conditions down to a depth, when they change on the way (pumping down). Rates: + pumped down, − producing up. */
 export interface RunProfileRow { dir: 'in' | 'out'; to_ft: number; speed_fpm: number; whp_psi: number; rate_bpm: number; tractor_lb: number }
 export interface RunFriction { wire: number; wire_out: number; tools: number; tools_out: number; factor: number; sections?: { to_ft: number; in: number; out: number }[] }
-export interface FieldPoint { ft: number; lb: number; dir: 'in' | 'out' }
+/** A weight read on a job, with the speed of the line, and the pump's rate and pressure when they were logged. */
+export interface FieldPoint { ft: number; lb: number; dir: 'in' | 'out'; fpm?: number; bpm?: number; psi?: number }
+/** One logged run; `off` leaves it out of the fit. */
+export interface FieldRun { name: string; points: FieldPoint[]; off?: boolean }
+export const MAX_FIELD_RUNS = 12, MAX_FIELD_POINTS = 5000;
+/** What was planned before values from real runs were put in (6z.85). */
+export interface RunPlanned { friction: RunFriction; sbf_rih_lb: number; sbf_pooh_lb: number; factors: (number | null)[]; own_out: boolean; from: string }
 export const SENS_PARAMS = ['depth', 'friction_in', 'friction_out', 'whp', 'density', 'flow_in', 'speed_in', 'string', 'force_in', 'mbl'] as const;
 export type SensParam = (typeof SENS_PARAMS)[number];
 export interface SensSetup { a: SensParam; av: number[]; b: SensParam | null; bv: number[] }
@@ -73,7 +79,7 @@ export interface RunData {
   facts: RunFacts; job_id: string | null; run_no: number | null; well_id: string | null; well_source: string;
   well: WellData; wire: RunWire; tools: RunTool[]; op: RunOp; friction: RunFriction;
   /** Pulling out, when the fluids are not the same. */
-  fluids_out?: FluidRow[]; field?: { name: string; points: FieldPoint[] }; sens?: SensSetup;
+  fluids_out?: FluidRow[]; real?: FieldRun[]; planned?: RunPlanned; sens?: SensSetup;
 }
 
 export const EMPTY_FACTS: RunFacts = { drss_no: '', ticket_no: '', client: '', well: '', field: '', rig: '', unit_number: '', date: '', prepared_by: '', comments: '' };
@@ -157,10 +163,22 @@ export function cleanRun(v: unknown): { data: RunData } | { error: string } {
   profile.sort((a, b) => (a.dir === b.dir ? a.to_ft - b.to_ft : a.dir === 'in' ? -1 : 1));
   const out = o.fluids_out === undefined || o.fluids_out === null ? null : cleanFluids(o.fluids_out);
   if (out && 'error' in out) return { error: out.error.replace('Fluids', 'Fluids pulling out') };
-  const field = obj(o.field), points = arr(field.points).slice(0, 1200).flatMap((p0): FieldPoint[] => { const p = obj(p0), ft = between(p.ft, 0, 60000), lb = between(p.lb, -5000, 50000); return ft === null || lb === null ? [] : [{ ft: round(ft, 1), lb: round(lb, 1), dir: p.dir === 'out' ? 'out' : 'in' }]; });
+  // one run only, in `field`, in a prediction kept before 6z.85
+  let room = MAX_FIELD_POINTS;
+  const real = (o.real === undefined && o.field ? [o.field] : arr(o.real)).slice(0, MAX_FIELD_RUNS).flatMap((r0): FieldRun[] => {
+    const r = obj(r0), points = arr(r.points).slice(0, Math.min(1200, room)).flatMap((p0): FieldPoint[] => {
+      const p = obj(p0), ft = between(p.ft, 0, 60000), lb = between(p.lb, -5000, 50000), fpm = between(p.fpm, 0, 3000), bpm = between(p.bpm, 0, 200), psi = between(p.psi, 0, 30000);
+      return ft === null || lb === null ? [] : [{ ft: round(ft, 1), lb: round(lb, 1), dir: p.dir === 'out' ? 'out' : 'in', ...(fpm ? { fpm: Math.round(fpm) } : {}), ...(bpm === null ? {} : { bpm: round(bpm, 1), psi: Math.round(psi ?? 0) }) }];
+    });
+    room -= points.length;
+    return points.length ? [{ name: str(r.name, 120), points, ...(r.off === true ? { off: true } : {}) }] : [];
+  });
   const sn = obj(o.sens), isP = (v: unknown): v is SensParam => SENS_PARAMS.includes(v as SensParam), nums = (v: unknown, n: number) => arr(v).map(num).filter((x): x is number => x !== null).slice(0, n);
   const sens = isP(sn.a) && nums(sn.av, 10).length ? { a: sn.a, av: nums(sn.av, 10), b: isP(sn.b) && sn.b !== sn.a ? sn.b : null, bv: nums(sn.bv, 5) } : null;
-  const sections = arr(fr.sections).slice(0, 30).flatMap((r0) => { const r = obj(r0), to = between(r.to_ft, 1, 60000), i = between(r.in, 0, 1), u = between(r.out, 0, 1); return to === null || i === null || u === null ? [] : [{ to_ft: round(to), in: i, out: u }]; }).sort((p, q) => p.to_ft - q.to_ft);
+  const readSections = (v: unknown) => arr(v).slice(0, 30).flatMap((r0) => { const r = obj(r0), to = between(r.to_ft, 1, 60000), i = between(r.in, 0, 1), u = between(r.out, 0, 1); return to === null || i === null || u === null ? [] : [{ to_ft: round(to), in: i, out: u }]; }).sort((p, q) => p.to_ft - q.to_ft);
+  const sections = readSections(fr.sections);
+  const pl = obj(o.planned), pf = obj(pl.friction), planned: RunPlanned | null = o.planned ? { friction: { wire: or(between(pf.wire, 0, 1), D.friction.wire), wire_out: or(between(pf.wire_out, 0, 1), D.friction.wire_out), tools: or(between(pf.tools, 0, 1), D.friction.tools), tools_out: or(between(pf.tools_out, 0, 1), D.friction.tools_out), factor: or(between(pf.factor, 0.1, 5), 1), ...(readSections(pf.sections).length ? { sections: readSections(pf.sections) } : {}) },
+    sbf_rih_lb: or(between(pl.sbf_rih_lb, 0, 2000), D.op.sbf_rih_lb), sbf_pooh_lb: or(between(pl.sbf_pooh_lb, 0, 2000), D.op.sbf_pooh_lb), factors: arr(pl.factors).slice(0, 60).map((x) => between(x, 0.1, 3)), own_out: pl.own_out === true, from: str(pl.from, 200) } : null;
   const pump = arr(op.pump).slice(0, 30).flatMap((r0) => { const r = obj(r0), q = between(r.bpm, 0, 100), w = between(r.psi, 0, 30000); return q === null || w === null ? [] : [{ bpm: q, psi: w }]; }).sort((p, q) => p.bpm - q.bpm);
   const O = D.op, n = (k: keyof RunOp, lo: number, hi: number) => or(between(op[k], lo, hi), O[k] as number), nn = (k: keyof RunOp, lo: number, hi: number) => between(op[k], lo, hi);
   return { data: {
@@ -179,7 +197,7 @@ export function cleanRun(v: unknown): { data: RunData } | { error: string } {
       side_from_ft: nn('side_from_ft', 0, 60000), side_to_ft: nn('side_to_ft', 0, 60000), max_speed_fpm: n('max_speed_fpm', 10, 2000), pump, wps_normal_pct: n('wps_normal_pct', 5, 100), wps_break_pct: n('wps_break_pct', 5, 100), read_lb: nn('read_lb', -5000, 50000), read_dir: op.read_dir === 'in' ? 'in' : 'out', read_ft: nn('read_ft', 1, 60000) },
     // one friction for both ways in a prediction kept before 6z.81
     friction: { wire: wIn, wire_out: or(between(fr.wire_out, 0, 1), fr.wire === undefined ? D.friction.wire_out : wIn), tools: tIn, tools_out: or(between(fr.tools_out, 0, 1), fr.tools === undefined ? D.friction.tools_out : tIn), factor: or(between(fr.factor, 0.1, 5), 1), ...(sections.length ? { sections } : {}) },
-    ...(out ? { fluids_out: out.fluids } : {}), ...(points.length ? { field: { name: str(field.name, 120), points } } : {}), ...(sens ? { sens } : {}),
+    ...(out ? { fluids_out: out.fluids } : {}), ...(real.length ? { real } : {}), ...(planned ? { planned } : {}), ...(sens ? { sens } : {}),
   } };
 }
 
@@ -323,6 +341,7 @@ export function runNotes(d: RunData): string[] {
   if (d.well_source) out.push(d.well_source);
   out.push(`Working limit: ${d.wire.limit_pct} % of MBL`);
   if (d.op.top_ft) out.push(`Checked from ${whole(d.op.top_ft)} ft down: nothing above it is in the answer`);
+  if (d.planned) out.push(`Values from real runs: ${d.planned.from}. Planned: friction ${d.planned.friction.wire} in and ${d.planned.friction.wire_out} out, stuffing box ${whole(d.planned.sbf_rih_lb)} lb`);
   if (d.friction.sections?.length) out.push('Friction by depth is used in place of the single figures');
   if (d.fluids_out) out.push('Other fluids pulling out than running in');
   if (d.op.gas) out.push(d.op.temp_surface_f === null || d.op.temp_bottom_f === null ? 'Gas density needs the temperatures: the density typed is used' : 'Gas density worked out from pressure, temperature and gravity, where a gravity is given');
@@ -348,13 +367,27 @@ export function runNotes(d: RunData): string[] {
   if (!d.well.geometry.some((g) => g.id_in)) out.push('No casing or tubing ID: the tool OD is not checked against the bore');
   return out;
 }
-export interface RunAnswer { missing: string[]; result: RunPredictorResult | null; kpis: RunKpis | null; warnings: RunWarning[]; notes: string[]; status: RunStatus | null; winch: WinchRow[] }
+export interface RunAnswer { /** The highest weight pulling out as planned, when values from real runs are in use. */ planned_lb?: number; missing: string[]; result: RunPredictorResult | null; kpis: RunKpis | null; warnings: RunWarning[]; notes: string[]; status: RunStatus | null; winch: WinchRow[] }
 export const NO_ANSWER: Omit<RunAnswer, 'missing'> = { result: null, kpis: null, warnings: [], notes: [], status: null, winch: [] };
 export function predict(d: RunData): RunAnswer {
   const missing = missingInputs(d);
   if (missing.length) return { missing, ...NO_ANSWER };
   const inp = toEngine(d), result = calculate(inp, { limits: true, pulls: true }), kpis = runKpis(d, result);
-  return { missing, result, kpis, warnings: runWarnings(d, kpis), notes: runNotes(d), status: runStatus(d, inp, result), winch: winchRows(inp, result.maxD, solver(inp)) };
+  const planned_lb = d.planned ? kgToLb(Math.max(...calculate(toEngine(plannedRun(d)), { coarse: true }).rows.map((r) => r.pooh))) : undefined, warnings = runWarnings(d, kpis);
+  if (planned_lb !== undefined && planned_lb > kpis.max_pooh_lb * 1.01) warnings.push({ level: 'warning', text: `Values from real runs give ${whole(kpis.max_pooh_lb)} lb pulling out; as planned it was ${whole(planned_lb)} lb. Use the planned weight for the limits` });
+  return { missing, ...(planned_lb === undefined ? {} : { planned_lb }), result, kpis, warnings, notes: runNotes(d), status: runStatus(d, inp, result), winch: winchRows(inp, result.maxD, solver(inp)) };
+}
+/** What stands now, kept as the plan before values from real runs go in. A plan already kept stays. */
+export const planOf = (d: RunData, from: string): RunPlanned => d.planned ? { ...d.planned, from } : { friction: d.friction, sbf_rih_lb: d.op.sbf_rih_lb, sbf_pooh_lb: d.op.sbf_pooh_lb, factors: d.well.fluids.map((f) => f.factor ?? null), own_out: !!d.fluids_out, from };
+/** The prediction as it was planned. */
+export function plannedRun(d: RunData): RunData {
+  const p = d.planned;
+  if (!p) return d;
+  const { planned: _gone, ...rest } = d, fluids = d.well.fluids.map((f, i) => { const { factor: _f, ...q } = f, was = p.factors[i]; return was ? { ...q, factor: was } : q; });
+  void _gone;
+  const x: RunData = { ...rest, friction: p.friction, op: { ...d.op, sbf_rih_lb: p.sbf_rih_lb, sbf_pooh_lb: p.sbf_pooh_lb }, well: { ...d.well, fluids } };
+  if (!p.own_out) delete x.fluids_out;
+  return x;
 }
 /** What can be kept as defaults: how this unit works, not what belongs to one well or job. */
 const DEFAULT_KEYS = ['sbf_rih_lb', 'sbf_pooh_lb', 'mu_band_pct', 'rho_band_pct', 'tool_margin_lb', 'speed_rih_fpm', 'speed_pooh_fpm', 'visc_cp', 'winch_lb', 'temp_surface_f', 'wp_factor_pct', 'crush_threshold_pct', 'crush_caution', 'crush_warning', 'slack_lb', 'ecc', 'rough_in', 'stretch', 'gas', 'step_ft', 'max_speed_fpm', 'wps_normal_pct', 'wps_break_pct'] as const;

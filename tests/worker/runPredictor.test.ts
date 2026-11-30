@@ -139,3 +139,27 @@ describe('Well Data', () => {
     expect((await call(t, 'PUT', `/run-predictor/wells/${r.json.id}`, { cookie: viewer, body: { data: well } })).status).toBe(403);
   });
 });
+
+describe('learned from real runs', () => {
+  const body = (data: unknown) => ({ name: 'L', data });
+  const value = { scale: 0.88, zero: -20, sbf: 70, in: null, out: 0.21, drag: null };
+  it('are kept from a saved prediction with runs, once, for its country, and deleted by whoever kept them or an admin', async () => {
+    const id = ((await call(t, 'POST', '/run-predictor', { cookie: sup, body: { name: 'L' } })).json as { id: string }).id;
+    const keep = (cookie: string, runs: unknown = [value]) => call(t, 'POST', '/run-predictor/learned', { cookie, body: { run_id: id, runs } });
+    expect((await keep(sup)).status).toBe(409); // not saved with runs yet
+    const d = ((await call(t, 'GET', `/run-predictor/${id}`, { cookie: sup })).json as { data: Record<string, Record<string, unknown>> }).data;
+    const real = [{ name: 'run 1', points: [{ ft: 1000, lb: 300, dir: 'in', fpm: 200, bpm: 2, psi: 900 }] }];
+    expect((await call(t, 'PUT', `/run-predictor/${id}`, { cookie: sup, body: body({ ...d, real }) })).status).toBe(200);
+    expect((await keep(sup)).status).toBe(400);   // no line, unit or field yet
+    expect((await call(t, 'PUT', `/run-predictor/${id}`, { cookie: sup, body: body({ ...d, real, facts: { ...d.facts, field: 'F1', well: 'W1' }, wire: { ...d.wire, dia_in: 0.125 } }) })).status).toBe(200);
+    expect((await keep(viewer)).status).toBe(403); expect((await keep(abroad)).status).toBe(404); expect((await keep(sup, [{ out: 9 }])).status).toBe(400); expect((await keep(sup, [value, value])).status).toBe(400);
+    expect((await keep(sup)).json).toMatchObject({ runs: 1 }); expect((await keep(sup, [{ ...value, out: 0.3 }])).status).toBe(200);
+    const list = async (cookie: string) => ((await call(t, 'GET', '/run-predictor/learned', { cookie })).json as { rows: { id: string; line: string; field: string; runs: unknown[]; canDelete: boolean }[] }).rows;
+    const mine = await list(sup); expect(mine).toHaveLength(1); expect(mine[0]).toMatchObject({ line: 'Wire 0.125 in', field: 'F1', runs: [{ ...value, out: 0.3 }], canDelete: true, run_id: id }); expect(await list(abroad)).toEqual([]);
+    expect((await call(t, 'DELETE', `/run-predictor/learned/${mine[0].id}`, { cookie: abroad })).status).toBe(404);
+    // the values stay when the prediction goes
+    expect((await call(t, 'DELETE', `/run-predictor/${id}`, { cookie: sup })).status).toBe(200); expect((await list(sup))[0]).toMatchObject({ run_id: null });
+    expect((await call(t, 'DELETE', `/run-predictor/learned/${mine[0].id}`, { cookie: boss })).status).toBe(200); expect(await list(sup)).toEqual([]);
+    expect(JSON.stringify(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'run_learned'`))).toContain('1 real run');
+  });
+});
