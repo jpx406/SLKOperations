@@ -4,6 +4,7 @@ import { copyName } from '../shared/utilities';
 import { ENGINE_VERSION, applyDefaults, cleanRun, cleanWell, emptyRun, pickDefaults, predict, runFromJob, runSpecial, surveyTotals, toTool, type JobForRun, type WellData } from '../shared/runPredictor/runData';
 import { DEFAULT_PARTS, readParts } from '../shared/runPredictor/reportParts';
 import { runPdf } from '../shared/runPredictor/runPdf';
+import { applyZcz, type ZczPart } from '../shared/runPredictor/zcz';
 import { riyadhStamp } from '../shared/dates';
 import type { AppBindings, AuthedUser, Env } from './env';
 import { getJob } from './jobs';
@@ -197,7 +198,7 @@ runPredictor.get('/', async (c) => {
   return c.json({ runs: results.map((r) => ({ ...r, canDelete: mayDelete(u, r.created_by) })), canEdit: !!u.menus.utilities?.edit });
 });
 
-/** Starts a prediction, empty or from a job ({ job_id, run }). */
+/** Starts a prediction, empty, from a job ({ job_id, run }) or from a .zcz file read in the page ({ imported, file }). */
 runPredictor.post('/', async (c) => {
   const u = c.get('user'), b = await readBody(c);
   if (!b) return c.json({ error: 'The prediction is too large' }, 413);
@@ -210,12 +211,18 @@ runPredictor.post('/', async (c) => {
   if (!country) return c.json({ error: 'Your account has no country' }, 403);
   const start = (data.job_id ? await jobSettings(c.env, data.job_id) : null) ?? (await countryDefaults(c.env, country));
   if (start) data = applyDefaults(data, start);
+  const file = text(b.file);
+  if (b.imported && typeof b.imported === 'object' && !Array.isArray(b.imported)) {
+    const clean = cleanRun({ ...applyZcz(data, b.imported as ZczPart, file || 'a .zcz file'), job_id: data.job_id });
+    if ('error' in clean) return c.json({ error: clean.error }, 400);
+    data = clean.data;
+  }
   const id = crypto.randomUUID(), name = text(b.name) || [data.facts.well || 'Run prediction', data.facts.drss_no, data.run_no ? `Run ${data.run_no}` : ''].filter(Boolean).join(' ') || 'Run prediction';
   const a = predict(data);
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO run_predictions (id, country, name, job_id, data, result, engine_version, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, country, name, data.job_id, JSON.stringify(data), a.kpis ? JSON.stringify({ kpis: a.kpis, warnings: a.warnings, notes: a.notes }) : null, a.kpis ? ENGINE_VERSION : null, u.username, u.username),
-    audit(c.env, u, 'create', 'run_prediction', id, `Run prediction “${name}”${data.facts.drss_no ? ` from DRSS ${data.facts.drss_no}` : ''}`),
+    audit(c.env, u, 'create', 'run_prediction', id, `Run prediction “${name}”${data.facts.drss_no ? ` from DRSS ${data.facts.drss_no}` : ''}${b.imported ? ` from the file ${file}` : ''}`),
   ]);
   return c.json({ id }, 201);
 });
@@ -272,12 +279,13 @@ runPredictor.post('/:id/report', async (c) => {
   return new Response(bytes, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="run-prediction.pdf"', 'Cache-Control': 'private, no-store' } });
 });
 
-/** Notes that a winch file was made from the saved prediction (the file itself is written in the page). */
+/** Notes that a winch file, or a .zcz ({ kind: 'zcz' }), was made from the saved prediction (the file is written in the page). */
 runPredictor.post('/:id/exported', async (c) => {
   const u = c.get('user'), r = await findRun(c.env, u, c.req.param('id'));
   if (!r) return c.json({ error: 'Prediction not found' }, 404);
   if (!r.result) return c.json({ error: 'The prediction is not complete' }, 409);
-  await audit(c.env, u, 'export', 'run_prediction', r.id, `.rpr file made from run prediction “${r.name}” as saved ${r.updated_at}`).run();
+  const kind = (await readBody(c))?.kind === 'zcz' ? '.zcz' : '.rpr';
+  await audit(c.env, u, 'export', 'run_prediction', r.id, `${kind} file made from run prediction “${r.name}” as saved ${r.updated_at}`).run();
   return c.json({ ok: true });
 });
 

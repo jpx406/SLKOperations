@@ -2217,3 +2217,13 @@ Against the four reports: ABQQ and both HZEM as before or closer by about 1 lb o
 - The Defaults dialog shows the country of the prediction; only an admin can save or remove them (checked on the server, in the audit trail).
 
 **Verified:** `npm run check` (693 Node, 67 Worker tests: admin only, kept to the job, other jobs and predictions already made unchanged); the dialog in the preview at 390 px, no console errors, no sideways scroll.
+
+## 6z.84 Run Predictor: Cerberus .zcz files in and out
+
+- **Format:** read from two files exported by Cerberus 14.5: XML around a base64 zip (zip64) of JSON, one file for each fluid, string, well, line and job, and an index. `zcz.ts` reads and writes it, `zczTemplate.ts` holds the fixed fields with neutral values. `unzip` now reads zip64, `zip` can deflate.
+- **Import:** on the list (a new prediction) or on a prediction (fills it in, kept only once saved). It shows what was read and what was not. The job link and facts already typed stay. The server checks it again.
+- **Export:** `.zcz` beside `.rpr`, in the audit trail. Every name ends in (SLK Ops) and every id is new, so nothing of the same name is replaced.
+- **Not read or written:** rollers, side force on a part, friction sections of the well, gas and non-Newtonian fluids, pump rate tables, field data, sensitivity, tortuosity, OD and weight of casing typed by hand. The page says so each time.
+- The index carries the company number both sample files have.
+
+**Verified:** `npm run check` (700 Node, 68 Worker tests); a real file read, written and read again gives the same inputs and answer, with every field of the original and no other (local test); in the preview: both files imported, one saved, exported and imported again, a wrong file refused, 1440 and 390 px, no console errors, no sideways scroll. **Not verified:** opening the file in Cerberus, which is not on this computer.

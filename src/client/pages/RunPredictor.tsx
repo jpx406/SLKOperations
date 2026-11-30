@@ -8,6 +8,7 @@ import { NO_ANSWER, cleanRun, emptyWell, isBraided, parseWireSize, predict, runS
 import { ALL_PARTS, DEFAULT_PARTS, NOT_VALIDATED, REPORT_PARTS, SUMMARY_PARTS, emptyParts, readParts, type ReportPart } from '../../shared/runPredictor/reportParts';
 import type { Level } from '../../shared/runPredictor/runStatus';
 import { readRpr, writeRpr, type RprRecord } from '../../shared/runPredictor/rpr';
+import { applyZcz, readZcz, writeZcz, zczMissing, type ZczRead } from '../../shared/runPredictor/zcz';
 import { kgToLb, mToFt } from '../../shared/runPredictor/units';
 import { ApiError, api, apiRaw, saveFile } from '../api';
 import { useMe } from '../auth';
@@ -26,21 +27,43 @@ const n0 = (n: number) => Math.round(n).toLocaleString('en-US');
 const BASE = '/utilities/run-predictor';
 const btnLink = 'inline-flex h-(--layout-control-sm) items-center gap-1.5 rounded-md border border-border-strong bg-surface-2 px-3 text-xs font-semibold hover:bg-surface-3';
 
+const MAX_ZCZ = 20 * 1024 * 1024;
+const openZcz = async (f: File) => { if (f.size > MAX_ZCZ) throw new Error(`${f.name} is over 20 MB`); return readZcz(new Uint8Array(await f.arrayBuffer())); };
+/** A button that picks a .zcz file. */
+function ZczPick({ label, onFile, className }: { label: string; onFile: (f: File) => void; className?: string }) {
+  return <label className={cx(btnLink, 'cursor-pointer focus-within:outline-2 focus-within:outline-focus', className)}><FileUp aria-hidden className="size-3.5" />{label}<input type="file" accept=".zcz" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f); }} /></label>;
+}
+/** What was read from the file and what was not, before it is used. */
+function ZczDialog({ file, r, onUse, onClose, use, busy, error, warn }: { file: string; r: ZczRead; onUse: () => void; onClose: () => void; use: string; busy?: boolean; error?: string; warn?: string }) {
+  return (
+    <Dialog title={`Import ${file}`} onClose={onClose}><div className="space-y-3 text-sm">
+      {error && <Banner tone="danger">{error}</Banner>}
+      <p><b>{r.part.name || 'No name'}</b></p>
+      <ul className="list-disc space-y-0.5 pl-5">{r.found.map((x) => <li key={x}>{x}</li>)}</ul>
+      {r.notes.length > 0 && <div><p className="mb-1 font-semibold">To check</p><ul className="list-disc space-y-0.5 pl-5 text-text-muted">{r.notes.map((x) => <li key={x}>{x}.</li>)}</ul></div>}
+      {warn && <p className="text-text-muted">{warn}</p>}
+      <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={onUse}>{use}</Button></div>
+    </div></Dialog>
+  );
+}
+
 interface RunListRow { id: string; name: string; job_id: string | null; well: string | null; drss_no: string | null; max_pooh_lb: number | null; max_pooh_pct: number | null; dangers: number; updated_at: string; updated_by_name: string; canDelete: boolean }
 interface JobHit { id: string; drss_no: string | null; ticket_no: string | null; well: string | null; rig: string | null; start_date: string | null }
 
 export function RunList() {
   const qc = useQueryClient(), navigate = useNavigate();
   const q = useQuery({ queryKey: ['run-predictions'], queryFn: () => api<{ runs: RunListRow[]; canEdit: boolean }>('/run-predictor') });
-  const [starting, setStarting] = useState(false), [deleting, setDeleting] = useState<RunListRow | null>(null), [error, setError] = useState('');
+  const [starting, setStarting] = useState(false), [zcz, setZcz] = useState<{ file: string; r: ZczRead } | null>(null), [deleting, setDeleting] = useState<RunListRow | null>(null), [error, setError] = useState('');
   const dup = useMutation({ mutationFn: (id: string) => api(`/run-predictor/${id}/duplicate`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['run-predictions'] }), onError: (e: ApiError) => setError(e.message) });
   const remove = useMutation({ mutationFn: (id: string) => api(`/run-predictor/${id}`, { method: 'DELETE' }), onSuccess: () => { setDeleting(null); qc.invalidateQueries({ queryKey: ['run-predictions'] }); }, onError: (e: ApiError) => setError(e.message) });
+  const bring = useMutation({ mutationFn: (z: { file: string; r: ZczRead }) => api<{ id: string }>('/run-predictor', { method: 'POST', json: { name: z.r.part.name, imported: z.r.part, file: z.file } }), onSuccess: (x) => { qc.invalidateQueries({ queryKey: ['run-predictions'] }); navigate(`${BASE}/${x.id}`); } });
+  const pick = async (f: File) => { setError(''); bring.reset(); try { setZcz({ file: f.name, r: await openZcz(f) }); } catch (e) { setError((e as Error).message); } };
   return (
     <section aria-labelledby="rp-title">
       <PageTitle><span id="rp-title">Run Predictor</span></PageTitle>
       <p className="-mt-3 mb-4 text-sm text-text-muted">The wire tension running in and pulling out, before the run. {NOT_VALIDATED}</p>
       {error && <div className="mb-3"><Banner tone="danger">{error}</Banner></div>}
-      {q.data?.canEdit && <Button className="mb-4" variant="primary" onClick={() => setStarting(true)}><Plus aria-hidden className="size-4" />New prediction</Button>}
+      {q.data?.canEdit && <div className="mb-4 flex flex-wrap items-center gap-2"><Button variant="primary" onClick={() => setStarting(true)}><Plus aria-hidden className="size-4" />New prediction</Button><ZczPick label="Import Cerberus .zcz" onFile={(f) => void pick(f)} className="h-(--layout-control-md)" /></div>}
       {q.isPending ? <Skeleton className="h-40" /> : q.isError ? <Banner tone="danger">{q.error.message}</Banner> : !q.data.runs.length ? <EmptyState title="No predictions yet">Start one from a job or empty.</EmptyState> : (
         <Card className="overflow-x-auto p-0"><table className="w-full min-w-[46rem] text-sm">
           <thead><tr className="border-b border-border">{['Prediction', 'Well', 'DRSS', 'Pulling out', 'Last saved', ''].map((h) => <th key={h} scope="col" className="px-3 py-2 text-left font-mono text-label font-semibold uppercase text-text-muted">{h}</th>)}</tr></thead>
@@ -52,6 +75,7 @@ export function RunList() {
               {q.data.canEdit && <Button size="sm" variant="ghost" aria-label={`Duplicate ${r.name}`} onClick={() => dup.mutate(r.id)}><Copy aria-hidden className="size-3.5" /></Button>}
               {r.canDelete && <Button size="sm" variant="ghost" className="text-danger" aria-label={`Delete ${r.name}`} onClick={() => setDeleting(r)}><Trash2 aria-hidden className="size-3.5" /></Button>}</div></td>
           </tr>)}</tbody></table></Card>)}
+      {zcz && <ZczDialog file={zcz.file} r={zcz.r} use="Make the prediction" busy={bring.isPending} error={bring.error?.message} onUse={() => bring.mutate(zcz)} onClose={() => setZcz(null)} />}
       {starting && <StartDialog onClose={() => setStarting(false)} onStarted={(id) => { qc.invalidateQueries({ queryKey: ['run-predictions'] }); navigate(`${BASE}/${id}`); }} />}
       {deleting && <Dialog title={`Delete “${deleting.name}”?`} onClose={() => setDeleting(null)}><p className="mb-4 text-sm">The prediction is deleted for everyone. This cannot be undone.</p>
         <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setDeleting(null)}>Keep it</Button><Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate(deleting.id)}>Delete</Button></div></Dialog>}
@@ -118,7 +142,8 @@ const TABS: [Tab, string][] = [['tension', 'Tension'], ['head', 'Cable head'], [
 function Editor({ run }: { run: RunReply }) {
   const qc = useQueryClient();
   const [d, setD] = useState(run.data), [name, setName] = useState(run.name), [tab, setTab] = useState<Tab>('tension'), [open, setOpen] = useState<'' | 'well' | 'job' | 'report' | 'profile' | 'more' | 'defaults'>('');
-  const [view, setView] = useState<'run' | 'string'>('run'), [metric, setMetric] = useState(false), [ref, setRef] = useState<{ name: string; rows: RprRecord[] } | null>(null), [special, setSpecial] = useState<{ for: RunData; s: RunSpecial } | null>(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const [view, setView] = useState<'run' | 'string'>('run'), [metric, setMetric] = useState(false), [ref, setRef] = useState<{ name: string; rows: RprRecord[] } | null>(null), [special, setSpecial] = useState<{ for: RunData; s: RunSpecial } | null>(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null), [zcz, setZcz] = useState<{ file: string; r: ZczRead } | null>(null);
+  const { data: me } = useMe();
   const canEdit = run.canEdit, set = (p: Partial<RunData>) => { setMsg(null); setD((x) => ({ ...x, ...p })); };
   const shown = useDeferredValue(d);
   const a: RunAnswer = useMemo(() => { try { const c = cleanRun(shown); return 'error' in c ? { missing: [c.error], ...NO_ANSWER } : predict(c.data); } catch (e) { return { missing: [`It could not be worked out: ${(e as Error).message}`], ...NO_ANSWER }; } }, [shown]);
@@ -135,6 +160,16 @@ function Editor({ run }: { run: RunReply }) {
     setMsg(null);
     try { await api(`/run-predictor/${run.id}/exported`, { method: 'POST' }); saveFile(fileName('rpr'), writeRpr(a.result!), 'application/octet-stream'); } catch (e) { setMsg({ ok: false, t: (e as Error).message }); }
   };
+  const makeZcz = async () => {
+    setMsg(null);
+    try {
+      const z = await writeZcz(d, { name, by: d.facts.prepared_by || me?.fullName || '' });
+      await api(`/run-predictor/${run.id}/exported`, { method: 'POST', json: { kind: 'zcz' } });
+      saveFile(fileName('zcz'), z.bytes, 'application/octet-stream');
+      setMsg({ ok: true, t: `${fileName('zcz')} made. In Cerberus use File, Import.${z.notes.length ? ` ${z.notes.join('. ')}.` : ''}` });
+    } catch (e) { setMsg({ ok: false, t: (e as Error).message }); }
+  };
+  const pickZcz = async (f: File) => { setMsg(null); try { setZcz({ file: f.name, r: await openZcz(f) }); } catch (e) { setMsg({ ok: false, t: (e as Error).message }); } };
   const makePdf = async (parts: ReportPart[]) => {
     const res = await apiRaw(`/run-predictor/${run.id}/report`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parts }) });
     if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `the server answered ${res.status}`);
@@ -143,7 +178,7 @@ function Editor({ run }: { run: RunReply }) {
   const doSpecial = () => { setBusy(true); setTimeout(() => { try { setSpecial({ for: d, s: runSpecial(d, a.result!) }); } finally { setBusy(false); } }, 30); };
   const stop = a.warnings.some((w) => w.level === 'danger');
   const totals = stringTotals(d.tools);
-  const why = !a.result ? 'Fill in what is missing first' : dirty ? 'Save first' : undefined;
+  const why = !a.result ? 'Fill in what is missing first' : dirty ? 'Save first' : undefined, zMiss = zczMissing(d), whyZ = why ?? (zMiss.length ? `Needs ${zMiss.join(', ')}` : undefined);
   return (
     <section aria-labelledby="re-title" className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -157,9 +192,13 @@ function Editor({ run }: { run: RunReply }) {
         {run.job_id && canEdit && <Button size="sm" variant="ghost" loading={reload.isPending} onClick={() => reload.mutate()}><RefreshCw aria-hidden className="size-3.5" />From the job</Button>}
         <Button size="sm" disabled={!!why} title={why} onClick={() => setOpen('report')}><FileDown aria-hidden className="size-3.5" />Report</Button>
         {canEdit && <Button size="sm" disabled={!!why} title={why} onClick={() => void makeRpr()}><FileDown aria-hidden className="size-3.5" />.rpr</Button>}
+        {canEdit && <Button size="sm" disabled={!!whyZ} title={whyZ ?? 'The job as a Cerberus file'} onClick={() => void makeZcz()}><FileDown aria-hidden className="size-3.5" />.zcz</Button>}
+        {canEdit && <ZczPick label="Import .zcz" onFile={(f) => void pickZcz(f)} />}
         {canEdit && <Button size="sm" variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => { setMsg(null); save.mutate(); }}>Save</Button>}
       </div>
       {msg && <Banner tone={msg.ok ? 'success' : 'danger'}>{msg.t}</Banner>}
+      {zcz && <ZczDialog file={zcz.file} r={zcz.r} use="Use it here" warn="It replaces what it holds on this prediction: well, line, tool string and conditions. Nothing is kept until you save." onClose={() => setZcz(null)}
+        onUse={() => { const next = applyZcz(d, zcz.r.part, zcz.file), c = cleanRun(next); setZcz(null); if ('error' in c) { setMsg({ ok: false, t: c.error }); return; } setD(c.data); setMsg({ ok: true, t: `Filled in from ${zcz.file}. Save to keep it.` }); }} />}
       {view === 'string' ? <>
         <div className="flex flex-wrap items-center gap-2"><Button size="sm" onClick={() => setView('run')}><ArrowLeft aria-hidden className="size-3.5" />Back to the prediction</Button><h2 className="text-sm font-semibold">Tool string</h2>{k && <span className="text-xs text-text-muted">Pulling out {n0(k.max_pooh_lb)} lb, {Math.round(k.max_pooh_pct)} % of the working limit</span>}{stop && <span className="text-xs font-bold text-danger">Stop: see the prediction</span>}</div>
         <StringView d={d} set={set} canEdit={canEdit} runId={run.id} />

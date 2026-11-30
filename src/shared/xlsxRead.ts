@@ -35,19 +35,36 @@ export async function unzip(bytes: Uint8Array, all = false): Promise<Map<string,
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65_557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   if (eocd < 0) throw new Error('This file is not an Excel workbook (.xlsx)');
-  const count = dv.getUint16(eocd + 10, true);
+  let count = dv.getUint16(eocd + 10, true), off = dv.getUint32(eocd + 16, true);
+  // zip64: the 64-bit end record, found through its locator just before
+  if ((count === 0xffff || off === 0xffffffff) && eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
+    const at = Number(dv.getBigUint64(eocd - 12, true));
+    if (at + 56 > bytes.length || dv.getUint32(at, true) !== 0x06064b50) throw new Error('The workbook is damaged');
+    count = Number(dv.getBigUint64(at + 32, true)); off = Number(dv.getBigUint64(at + 48, true));
+  }
   if (count > UNZIP_LIMITS.entries) throw new Error(TOO_BIG);
   const budget = { left: UNZIP_LIMITS.totalBytes };
-  let off = dv.getUint32(eocd + 16, true);
   const out = new Map<string, Uint8Array>();
   const td = new TextDecoder();
   for (let i = 0; i < count; i++) {
     if (off + 46 > bytes.length || dv.getUint32(off, true) !== 0x02014b50) throw new Error('The workbook is damaged');
-    const method = dv.getUint16(off + 10, true), size = dv.getUint32(off + 20, true);
-    const nameLen = dv.getUint16(off + 28, true), extra = dv.getUint16(off + 30, true), comment = dv.getUint16(off + 32, true), local = dv.getUint32(off + 42, true);
+    const method = dv.getUint16(off + 10, true);
+    let size = dv.getUint32(off + 20, true), local = dv.getUint32(off + 42, true);
+    const nameLen = dv.getUint16(off + 28, true), extra = dv.getUint16(off + 30, true), comment = dv.getUint16(off + 32, true);
     const name = td.decode(bytes.subarray(off + 46, off + 46 + nameLen));
+    // 64-bit sizes (the zip64 field), which some programs write whatever the size
+    for (let x = off + 46 + nameLen, end = Math.min(x + extra, bytes.length); x + 4 <= end; x += 4 + dv.getUint16(x + 2, true)) {
+      if (dv.getUint16(x, true) !== 1) continue;
+      let p = x + 4;
+      const big = () => { if (p + 8 > end) throw new Error('The workbook is damaged'); const v = Number(dv.getBigUint64(p, true)); p += 8; return v; };
+      if (dv.getUint32(off + 24, true) === 0xffffffff) big();
+      if (size === 0xffffffff) size = big();
+      if (local === 0xffffffff) local = big();
+      break;
+    }
+    if (local + 30 > bytes.length) throw new Error('The workbook is damaged');
     const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
-    if (local + 30 > bytes.length || start + size > bytes.length) throw new Error('The workbook is damaged');
+    if (start + size > bytes.length) throw new Error('The workbook is damaged');
     const raw = bytes.subarray(start, start + size);
     if (all ? !name.endsWith('/') : /\.(xml|rels)$/.test(name)) {
       if (method === 0) { budget.left -= size; if (budget.left < 0) throw new Error(TOO_BIG); }

@@ -84,6 +84,19 @@ describe('predictions', () => {
   });
 });
 
+describe('a Cerberus file', () => {
+  it('makes a prediction in the person’s country, checked again on the server', async () => {
+    const imported = { name: 'Z', facts: { well: 'ZW-1', drss_no: 'not taken' }, well, op: { siwhp_psi: 700, profile: [] }, fluids_out: null, job_id: 'j1' };
+    const r = await call(t, 'POST', '/run-predictor', { cookie: sup, body: { name: 'Z', imported, file: 'a.zcz' } }); expect(r.status).toBe(201);
+    const p = (await call(t, 'GET', `/run-predictor/${r.json.id as string}`, { cookie: sup })).json as unknown as { job_id: string | null; country: string; data: { facts: Record<string, string>; op: { siwhp_psi: number; ecc: number }; well_source: string } };
+    expect(p).toMatchObject({ job_id: null, country: COUNTRY, data: { facts: { well: 'ZW-1', drss_no: '', prepared_by: 'Sup One' }, op: { siwhp_psi: 700, ecc: 0.75 }, well_source: 'Well, survey and casing from a.zcz' } });
+    expect((await call(t, 'POST', '/run-predictor', { cookie: sup, body: { imported: { op: {}, well: { survey: [{ md_ft: 'x' }] } } } })).status).toBe(400);
+    expect((await call(t, 'POST', '/run-predictor', { cookie: sup, body: { imported: { well: 5, tools: 'x', op: 'y', wire: 3 } } })).status).toBe(201);
+    expect((await call(t, 'POST', '/run-predictor', { cookie: viewer, body: { imported } })).status).toBe(403);
+    expect(JSON.stringify(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'run_prediction'`))).toContain('from the file a.zcz');
+  });
+});
+
 describe('defaults', () => {
   type Data = { op: { sbf_rih_lb: number; ecc: number; siwhp_psi: number | null }; friction: { wire: number } };
   const put = (cookie: string, data: unknown, country: string = COUNTRY) => call(t, 'PUT', '/run-predictor/defaults', { cookie, body: { country, data } });
