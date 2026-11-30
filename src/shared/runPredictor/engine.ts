@@ -1,25 +1,33 @@
 /**
- * Run Predictor engine (6z.78): wire tension running in and pulling out, from the well survey, the wire and the tool string.
- * Pure TypeScript, no DOM, runs in the Worker or the browser. The physics is the owner's package as received: do not tune it.
+ * Run Predictor engine: wire tension running in and pulling out, from the well survey, the wire and the tool string.
+ * Pure TypeScript, no DOM, runs in the Worker or the browser.
  *
- * Model: soft-string, integrated from the tool up to surface in 1 m steps.
- *   per cable element   N  = | w·sinθ·Δs  ±  T·DLS |      (− running in, + pulling out)
- *                       ΔT = w·cosθ·Δs  ±  μ·N
- *   tool elements       T += w_tool·cosθ ± μ_tool·w_tool·sinθ   (rigid, buoyancy from the fluid section)
- *   surface             T_surface = T − WHP_force ± SBF
- *   stretch             Σ T[N]·Δs · k / (1000·5000),  k in m/1000m/5000N
+ * Model (6z.81): soft string, integrated from the tool up to surface.
+ *   per wire element    N  = hypot(T·Δinc − w·sinθ, T·Δazi·sinθ)      (inclination building downwards is positive)
+ *                       ΔT = w·cosθ ± μ·N + flow drag                (− running in, + pulling out)
+ *   tool elements       T += w·cosθ ± μ·w·sinθ + flow drag           (w: weight in air less the fluid it displaces)
+ *   surface             T_surface = T − pressure force ± stuffing box
+ *   stretch             Σ (T − pressure·area)·Δs·k + heat
+ * The depth is the one of the well's reference: "bottom" puts the cable head a string length above it.
  *
- * Compared with one SmartOffice run (tests/fixtures/LOC1_WELL1.rpr: an 18 kg string, gas, no fluid): surface exact, worst
- * depth 3.3 %. Not yet checked with heavy strings, fluid or real jobs. Flow drag on the tool is not modelled.
+ * Compared with four Cerberus 14.5 runs (tests/runPredictorBenchmark.test.ts) and one SmartOffice run (gas, 18 kg string).
+ * The two disagree on how the curve and the weight of the wire add up; the Cerberus reports are followed. Four figures are
+ * fitted to those reports: ECC, UP, WIRE_V and the weak point's loss with heat (runData). Not checked against field jobs.
  */
 import type {
-  Friction, FluidSection, LimitRow, ResultRow, RunPredictorInput, RunPredictorResult, SpecialCalc, SurveyStation, Tool, Wire,
+  FluidSection, Forces, Friction, GeometryItem, LimitRow, ResultRow, RunPredictorInput, RunPredictorResult, SpecialCalc, SurveyStation, Tool, Wire, WirePoint,
 } from './types';
 
 export const G = 9.80665;
 const STEEL = 7850;              // kg/m3
 const R = Math.PI / 180;
-const STEP = 1.0;                // m
+const STEP = 2.0;                // m
+const ROUGH = 0.00186 * 0.0254;  // m, wire and pipe
+const ECC = 0.713;               // flow drag of a string lying on one side of the bore
+const UP = 0.64;                 // and when the fluid passes it upwards
+const WIRE_V = 0.5;              // share of the wire speed felt by the fluid around it
+const HEAT = 7e-6;               // stretch per °F over the surface temperature
+const M2 = (dIn: number) => (Math.PI / 4) * (dIn * 0.0254) ** 2;
 
 export interface SurveyFn {
   at(md: number): { inc: number; azi: number };
@@ -71,60 +79,177 @@ export function cableWeightPerM(wire: Wire, rho: number): number {
   return Math.max(0, wa - ((wa - ww) / 1000) * rho);
 }
 
-interface Mu { wire: number; tool: Record<string, number>; def: number; factor: number }
+/** Smallest bore at a depth, inch; 0 when it is not known. */
+function boreAt(geometry: GeometryItem[], md: number): number {
+  let id = 0;
+  for (const g of geometry) if (g.id > 0 && md >= g.top && md <= g.top + g.len && (!id || g.id < id)) id = g.id;
+  return id;
+}
+/** Darcy friction factor. */
+const darcy = (Re: number, rr: number) => (Re < 1e-6 ? 0 : Re < 2300 ? 64 / Re : (-1.8 * Math.log10(Math.pow(rr / 3.7, 1.11) + 6.9 / Re)) ** -2);
 
-interface Traverse { Tsurf: number; Thead: number; stretch: number; head: number; bottom: number }
+/** Drag of the fluid on a part of the string, N, + down: the shear along it and the pressure lost past it.
+ *  d, H: part and bore, m · L: length, m · Q: m3/s, + down · V: speed of the part, m/s, + down. */
+export function toolDrag(d: number, H: number, L: number, Q: number, V: number, rho: number, mu: number, up = UP): { force: number; vr: number; area: number } {
+  const At = (Math.PI / 4) * d * d, Aa = (Math.PI / 4) * H * H - At;
+  if (Aa <= 0 || rho <= 0) return { force: 0, vr: 0, area: At };
+  const va = (Q - V * At) / Aa, vr = va - V, Dh = H - d;
+  const tw = (darcy((rho * Math.abs(va) * Dh) / mu, ROUGH / Dh) / 8) * rho * va * Math.abs(va);
+  const tt = (darcy((rho * Math.abs(vr) * Dh) / mu, ROUGH / Dh) / 8) * rho * vr * Math.abs(vr);
+  const dp = ((tw * Math.PI * H + tt * Math.PI * d) / Aa) * ECC;
+  return { force: (tt * ECC * Math.PI * d * L + dp * L * At) * (vr < 0 ? up : 1), vr, area: At };
+}
+/** Drag of the fluid on the wire, N per m, + down. */
+export function wireDrag(d: number, H: number, Q: number, V: number, rho: number, mu: number): number {
+  if (H <= d || rho <= 0) return 0;
+  const v = Q / ((Math.PI / 4) * (H * H - d * d)), Dh = H - d, f = darcy((rho * Math.abs(v) * Dh) / mu, ROUGH / Dh);
+  return (f / 8) * rho * Math.abs(v) * (v - WIRE_V * V) * Math.PI * d + ((f * rho * v * Math.abs(v)) / (2 * Dh)) * (Math.PI / 4) * d * d - (2 * Math.PI * mu * V) / Math.log(H / d);
+}
 
-/** One traverse for a tool position D and direction dir (+1 POOH, −1 RIH). */
-function traverse(inp: RunPredictorInput, sv: SurveyFn, D: number, dir: 1 | -1, mu: Mu, rhoScale: number): Traverse {
-  const { wire, tools, op, well } = inp;
-  const sections = well.sections;
-  const muW = mu.wire * mu.factor;
-  const Ltool = tools.reduce((s, t) => s + t.len, 0);
-  // D is the depth-counter reading, i.e. the wire length in the hole (SmartMonitor compares the .rpr at counter depth,
-  // and SmartOffice's stretch table is non-zero at 15 m with a 20 m string). The depth reference only moves the tool.
-  const head = Math.min(D, sv.td);
-  const bottom = well.depthRef === 'top' ? head + Ltool : Math.max(head, Ltool);
+export interface Conditions { speed: number; whp: number; rate: number; tractor: number }
+export interface Traverse { Tsurf: number; Teff: number; Thead: number; stretch: number; head: number; minT: number; minAt: number; forces: Forces; whp: number; sbf: number }
+interface RunOpts { head?: number; rate?: number; up?: number; trace?: (md: number, T: number, nPerM: number) => void }
 
-  // tool string, element by element from the bottom
-  let T = 0;
-  let s = bottom;
-  for (let k = tools.length - 1; k >= 0; k--) {
-    const t = tools[k];
-    const mid = Math.max(0, s - t.len / 2);
-    const inc = sv.at(mid).inc * R;
-    const rho = rhoAt(sections, mid) * rhoScale;
-    const w = t.wt * (1 - rho / STEEL);
-    let muT = (mu.tool[t.name] ?? mu.def) * mu.factor;
-    if (t.rollers) muT *= 1 - (t.rollersPct || 0) / 100;
-    T += w * Math.cos(inc) + dir * muT * w * Math.sin(inc);
-    s = Math.max(0, s - t.len);
-  }
-  const Thead = T;
-
-  // cable
-  let stretch = 0;
-  s = head;
-  let p0 = sv.at(s);
-  while (s > 0) {
-    const step = Math.min(STEP, s);
-    const p1 = sv.at(s - step);
-    const im = ((p0.inc + p1.inc) / 2) * R;
-    const dinc = (p1.inc - p0.inc) * R;
-    const dazi = (((p1.azi - p0.azi + 540) % 360) - 180) * R;
-    const dl = Math.sqrt(dinc * dinc + Math.pow(dazi * Math.sin(im), 2));
-    const rho = rhoAt(sections, s - step / 2) * rhoScale;
-    const w = cableWeightPerM(wire, rho) * step;
-    const N = Math.abs(w * Math.sin(im) + dir * T * dl);
-    stretch += Math.max(0, T) * G * step * wire.stretch / (1000 * 5000);
-    T += w * Math.cos(im) + dir * muW * N;
-    s -= step;
+/** The well cut into steps once, so each tool position is a short loop. */
+export function solver(inp: RunPredictorInput, muScale = 1, rhoScale = 1) {
+  const { wire, tools, op, well, friction: f } = inp, sv = surveyFn(well.survey);
+  const n = Math.max(1, Math.ceil(sv.td / STEP - 1e-9)), z = (i: number) => Math.min(i * STEP, sv.td);
+  const h = new Float64Array(n), wc = new Float64Array(n), ws = new Float64Array(n), dt = new Float64Array(n), da = new Float64Array(n), hyd = new Float64Array(n), heat = new Float64Array(n), dens = new Float64Array(n), bore = new Float64Array(n);
+  const tvd = new Float64Array(n + 1), A = M2(wire.dia), mu = op.visc || 0.001, fac = (f.factor || 1) * muScale;
+  let p0 = sv.at(0);
+  for (let i = 0; i < n; i++) {
+    const p1 = sv.at(z(i + 1)), dz = z(i + 1) - z(i), mid = z(i) + dz / 2, im = ((p0.inc + p1.inc) / 2) * R;
+    const rho = rhoAt(well.sections, mid) * rhoScale, w = cableWeightPerM(wire, rho);
+    h[i] = dz; wc[i] = w * Math.cos(im); ws[i] = w * Math.sin(im);
+    dt[i] = ((p1.inc - p0.inc) * R) / (dz || 1); da[i] = ((((p1.azi - p0.azi + 540) % 360) - 180) * R * Math.sin(im)) / (dz || 1);
+    dens[i] = rho; bore[i] = boreAt(well.geometry, mid) * 0.0254;
+    tvd[i + 1] = tvd[i] + dz * Math.cos(im);
     p0 = p1;
   }
+  const grad = op.surfF != null && op.bottomF != null && tvd[n] > 0 ? (op.bottomF - op.surfF) / tvd[n] : 0;
+  let column = 0;   // kgf per m2
+  for (let i = 0; i < n; i++) { const dv = tvd[i + 1] - tvd[i]; hyd[i] = (column + (dens[i] * dv) / 2) * A; column += dens[i] * dv; heat[i] = HEAT * grad * (tvd[i] + dv / 2); }
+  const at = (md: number) => Math.min(n - 1, Math.max(0, Math.floor(md / STEP)));
+  const tvdAt = (md: number) => { const i = at(md); return tvd[i] + ((Math.min(md, sv.td) - z(i)) / (h[i] || 1)) * (tvd[i + 1] - tvd[i]); };
+  const tempF = (md: number): number | null => (op.surfF == null || op.bottomF == null ? null : op.surfF + grad * tvdAt(md));
+  const Ltool = tools.reduce((a, t) => a + t.len, 0), bigOd = Math.max(0, ...tools.map((t) => t.od));
+  const headOf = (D: number) => (well.depthRef === 'top' ? Math.min(D, sv.td) : Math.max(0, Math.min(D, sv.td) - Ltool));
+  const inRows = (op.profile ?? []).filter((r) => r.dir < 0), outRows = (op.profile ?? []).filter((r) => r.dir > 0);
+  const conditions = (D: number, dir: 1 | -1): Conditions => {
+    const rows = dir < 0 ? inRows : outRows;
+    if (rows.length) return rows.find((r) => D <= r.to + 0.01) ?? rows[rows.length - 1];
+    return { speed: dir < 0 ? op.speedRih : op.speedPooh, whp: dir < 0 ? op.whpRih : op.whpPooh, rate: (dir < 0 ? op.rateRih : op.ratePooh) ?? 0, tractor: dir < 0 ? op.tractor ?? 0 : 0 };
+  };
+  // the drag on the wire for a rate and a speed, kgf per m, worked out once for each bore and fluid
+  const drags = new Map<string, Float64Array>();
+  const wireDrags = (rate: number, speed: number) => {
+    const key = `${rate}|${speed}`; let a = drags.get(key);
+    if (!a) {
+      a = new Float64Array(n);
+      for (let i = 0; i < n; i++) a[i] = i && bore[i] === bore[i - 1] && dens[i] === dens[i - 1] ? a[i - 1] : bore[i] ? wireDrag(wire.dia * 0.0254, bore[i], rate / 60, speed / 60, dens[i], mu) / G : 0;
+      if (drags.size > 40) drags.clear();
+      drags.set(key, a);
+    }
+    return a;
+  };
+  // what the flow takes off the pressure down to each step, as a force on the wire, kgf (+: less pressure, pumping down)
+  const losses = new Map<number, Float64Array>(), none = new Float64Array(n);
+  const flowLoss = (rate: number) => {
+    if (!rate) return none;
+    let a = losses.get(rate);
+    if (!a) {
+      a = new Float64Array(n); let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const d = wire.dia * 0.0254, H = bore[i], Dh = H - d, v = H > d ? rate / 60 / ((Math.PI / 4) * (H * H - d * d)) : 0;
+        const g = v && dens[i] > 0 ? ((darcy((dens[i] * Math.abs(v) * Dh) / mu, ROUGH / Dh) * dens[i] * v * Math.abs(v)) / (2 * Dh) / G) * A * h[i] : 0;
+        a[i] = sum + g / 2; sum += g;
+      }
+      if (losses.size > 40) losses.clear();
+      losses.set(rate, a);
+    }
+    return a;
+  };
+  /** What hangs at the cable head. */
+  const string = (D: number, dir: 1 | -1, c: Conditions, rate: number, up?: number) => {
+    const F = { weight: 0, friction: 0, fluid: 0, tractor: dir < 0 ? c.tractor : 0 }, V = (-dir * c.speed) / 60;
+    let s = headOf(D) + Ltool;
+    for (let k = tools.length - 1; k >= 0; k--) {
+      const t = tools[k], mid = Math.max(0, s - t.len / 2), inc = sv.at(mid).inc * R, rho = rhoAt(well.sections, mid) * rhoScale;
+      const w = t.wt - displacedKg(t, rho);
+      let m = (f.tool[t.name] ?? (dir > 0 ? f.out ?? f.def : f.def)) * fac;
+      if (t.rollers) m *= 1 - (t.rollersPct || 0) / 100;
+      F.weight += w * Math.cos(inc); F.friction += dir * m * Math.abs(w) * Math.sin(inc);
+      const H = boreAt(well.geometry, Math.min(mid, sv.td)) * 0.0254;
+      if (t.od > 0 && H > t.od * 0.0254) F.fluid += toolDrag(t.od * 0.0254, H, t.len, rate / 60, V, rho, mu, up).force / G;
+      s = Math.max(0, s - t.len);
+    }
+    // the ends of the largest part
+    const H = boreAt(well.geometry, Math.min(D, sv.td)) * 0.0254, rho = rhoAt(well.sections, D) * rhoScale;
+    if (bigOd > 0 && H > bigOd * 0.0254) { const g = toolDrag(bigOd * 0.0254, H, 1, rate / 60, V, rho, mu, up); F.fluid += (0.5 * rho * g.vr * Math.abs(g.vr) * g.area * (g.vr < 0 ? up ?? UP : 1)) / G; }
+    return F;
+  };
+  /** One tool position D, running in (-1) or pulling out (+1). With `head`, that tension at the cable head instead. */
+  const run = (D: number, dir: 1 | -1, o: RunOpts = {}): Traverse => {
+    const c = conditions(D, dir), rate = o.rate ?? c.rate, S = string(D, dir, c, rate, o.up), V = -dir * c.speed;
+    const m = dir * (dir > 0 ? f.wireOut ?? f.wire ?? f.out ?? f.def : f.wire ?? f.def) * fac, fd = wireDrags(rate, V), loss = flowLoss(rate), head = headOf(D), kN = wire.stretch / (1000 * 5000);
+    const Thead = o.head ?? S.weight + S.friction + S.fluid + S.tractor;
+    let T = Thead, minT = T, minAt = head, st = 0, fr = 0, fl = 0, wt = 0;
+    for (let i = at(head); i >= 0; i--) {
+      const dz = Math.min(h[i], head - i * STEP);
+      if (dz <= 0) continue;
+      const a = T * dt[i] - ws[i], b = T * da[i], N = Math.sqrt(a * a + b * b);
+      if (o.trace) o.trace(i * STEP + dz / 2, T, N);
+      st += ((T - c.whp - hyd[i] + loss[i]) * G * kN + heat[i]) * dz;
+      wt += wc[i] * dz; fr += m * N * dz; fl += fd[i] * dz;
+      T += (wc[i] + m * N + fd[i]) * dz;
+      if (T < minT) { minT = T; minAt = i * STEP; }
+    }
+    const sbf = dir > 0 ? op.sbfPooh : op.sbfRih;
+    return { Tsurf: T - c.whp + dir * sbf, Teff: T, Thead, stretch: Math.max(0, st), head, minT, minAt, forces: { ...S, wireWeight: wt, wireFriction: fr, wireFluid: fl }, whp: c.whp, sbf };
+  };
+  /** The tension at the cable head that gives a surface weight pulling out; null when the wire alone already weighs it. */
+  const pickUp = (D: number, sw: number): number | null => {
+    let a = 0, fa = run(D, 1, { head: 0 }).Tsurf - sw;
+    if (fa >= 0) return null;
+    let b = -fa, fb = run(D, 1, { head: b }).Tsurf - sw;
+    for (let i = 0; i < 12 && Math.abs(fb) > 0.02; i++) { const k = b - (fb * (b - a)) / (fb - fa || 1e-9); a = b; fa = fb; b = Math.max(0, k); fb = run(D, 1, { head: b }).Tsurf - sw; }
+    return b;
+  };
+  const wpAt = (md: number, wp: number) => { const t = tempF(md); return wp * (t === null ? 1 : 1 - (op.wpWarm ?? 0) * Math.max(0, t - 70)); };
+  const velocity = (md: number, rate: number) => { const i = at(md), a = (Math.PI / 4) * (bore[i] ** 2 - (wire.dia * 0.0254) ** 2); return bore[i] > 0 && a > 0 ? rate / 60 / a : 0; };
+  const pressure = (md: number, c: Conditions) => (A > 0 ? ((c.whp + hyd[at(md)] - flowLoss(c.rate)[at(md)]) * G) / A : 0);
+  return { sv, run, pickUp, wpAt, headOf, tempF, tvdAt, conditions, velocity, pressure, Ltool };
+}
+export type Solver = ReturnType<typeof solver>;
+/** What the fluid takes off a part, kg: by the volume of its OD, as steel when the OD is not known. */
+export const displacedKg = (t: Tool, rho: number) => (t.od > 0 && t.len > 0 ? rho * M2(t.od) * t.len : (rho / STEEL) * t.wt);
 
-  const whp = dir > 0 ? op.whpPooh : op.whpRih;
-  const sbf = dir > 0 ? op.sbfPooh : op.sbfRih;
-  return { Tsurf: T - whp + dir * sbf, Thead, stretch, head, bottom };
+/** One line of the answer: everything at a tool position. `pulls`: also the weak point and the safe operating load. */
+export function rowAt(S: Solver, inp: RunPredictorInput, D: number, pulls: boolean): ResultRow {
+  const op = inp.op, r = S.run(D, -1), p = S.run(D, 1), head = r.head;
+  const wpLo = op.wpLow > 0 ? S.wpAt(head, op.wpLow) : 0, wpHi = op.wpHigh > 0 ? S.wpAt(head, op.wpHigh) : 0, sw = (T: number) => (pulls && T > 0 ? S.run(D, 1, { head: T }).Tsurf : 0);
+  const solSw = op.sol ? op.sol - Math.max(0, p.whp - p.sbf) : 0;
+  return {
+    D, rih: r.Tsurf, pooh: p.Tsurf, rihHead: r.Thead, poohHead: p.Thead, stRih: r.stretch, stPooh: p.stretch, tractor: Math.max(0, -r.minT), head,
+    minIn: r.minT, minInAt: r.minAt, minOut: p.minT, minOutAt: p.minAt, slack: pulls ? Math.max(0, S.run(D, -1, { head: 0 }).Tsurf) : 0, whpIn: r.whp, whpOut: p.whp,
+    solSw, solHead: pulls && solSw > 0 ? S.pickUp(D, solSw) : null, wpLo, wpHi, sw70: sw(0.7 * wpLo), swLo: sw(wpLo), swHi: sw(wpHi),
+  };
+}
+
+/** The production rate (m3/min) that stops the string running in, and the depth where it takes the least. The fluid is taken
+ *  at its full drag here (no UP factor), which comes out 1 % from the one report that gives this figure. null: none to `cap`. */
+export function flowThatStops(inp: RunPredictorInput, depths: number[], cap = 9.54): { D: number; rate: number } | null {
+  const S = solver(inp);
+  let best: { D: number; rate: number } | null = null as { D: number; rate: number } | null;
+  const stops = (D: number, q: number) => { const r = S.run(D, -1, { rate: -q, up: 1 }); return r.minT <= 0 || r.Tsurf <= 0; };
+  for (const D of depths) {
+    if (stops(D, 0)) return { D, rate: 0 };
+    if (!stops(D, best?.rate ?? cap)) continue;
+    let lo = 0, hi: number = best?.rate ?? cap;
+    for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (stops(D, m)) hi = m; else lo = m; }
+    best = { D, rate: hi };
+  }
+  return best;
 }
 
 /** Depth grid: survey stations, geometry boundaries, every 25 m, and the simulation depth. */
@@ -141,52 +266,42 @@ export function depthGrid(maxD: number, well: RunPredictorInput['well']): number
   return [...set].sort((a, b) => a - b);
 }
 
-export function calculate(inp: RunPredictorInput, opts: { limits?: boolean } = {}): RunPredictorResult {
-  const sv = surveyFn(inp.well.survey);
+export function calculate(inp: RunPredictorInput, opts: { limits?: boolean; pulls?: boolean } = {}): RunPredictorResult {
+  const S = solver(inp), sv = S.sv;
   const maxD = inp.op.maxDepth > 0 ? Math.min(inp.op.maxDepth, sv.td) : sv.td;
-  const f: Friction = inp.friction;
-  const mu: Mu = { wire: f.wire ?? f.def, tool: f.tool || {}, def: f.def, factor: f.factor || 1 };
   const grid = depthGrid(maxD, inp.well);
-
-  const run = (muScale: number, rhoScale: number): ResultRow[] => {
-    const m: Mu = { ...mu, factor: mu.factor * muScale };
-    return grid.map((D) => {
-      const r = traverse(inp, sv, D, -1, m, rhoScale);
-      const p = traverse(inp, sv, D, +1, m, rhoScale);
-      return {
-        D, rih: r.Tsurf, pooh: p.Tsurf, rihHead: r.Thead, poohHead: p.Thead,
-        stRih: r.stretch, stPooh: p.stretch, tractor: Math.max(0, -r.Thead), head: r.head,
-      };
-    });
-  };
-
-  const rows = run(1, 1);
+  const rows = grid.map((D) => rowAt(S, inp, D, !!opts.pulls));
   let limits: LimitRow[] | null = null;
   if (opts.limits) {
-    const L = inp.op.limits;
-    const lo = run(1 - L.muLow / 100, 1 - L.rhoLow / 100);
-    const hi = run(1 + L.muHigh / 100, 1 + L.rhoHigh / 100);
+    const L = inp.op.limits, band = (k: number, q: number) => { const s = solver(inp, k, q); return grid.map((D) => [s.run(D, -1).Tsurf, s.run(D, 1).Tsurf]); };
+    const lo = band(1 - L.muLow / 100, 1 - L.rhoLow / 100), hi = band(1 + L.muHigh / 100, 1 + L.rhoHigh / 100);
     limits = rows.map((b, i) => ({
-      D: b.D,
-      rihLo: Math.min(lo[i].rih, hi[i].rih), rihHi: Math.max(lo[i].rih, hi[i].rih),
-      poohLo: Math.min(lo[i].pooh, hi[i].pooh), poohHi: Math.max(lo[i].pooh, hi[i].pooh),
+      D: b.D, rihLo: Math.min(lo[i][0], hi[i][0]), rihHi: Math.max(lo[i][0], hi[i][0]), poohLo: Math.min(lo[i][1], hi[i][1]), poohHi: Math.max(lo[i][1], hi[i][1]),
     }));
   }
   let compression: number | null = null;
-  for (const r of rows) if (r.rihHead <= 0) { compression = r.D; break; }
+  for (const r of rows) if (r.minIn <= 0) { compression = r.D; break; }
   const last = rows[rows.length - 1];
+  // along the wire with the string at the last depth
+  const wire: WirePoint[] = [], ins: [number, number, number][] = [], outs: [number, number][] = [];
+  const rin = S.run(maxD, -1, { trace: (md, T, N) => ins.push([md, T, N]) }), rout = S.run(maxD, 1, { trace: (_md, T, N) => outs.push([T, N]) });
+  const ci = S.conditions(maxD, -1), co = S.conditions(maxD, 1), every = Math.max(1, Math.floor(ins.length / 300));
+  for (let i = ins.length - 1; i >= 0; i--) if (i % every === 0 || i === ins.length - 1) {
+    const [md, tIn, nIn] = ins[i], [tOut, nOut] = outs[i];
+    wire.push({ md, tIn, tOut, nIn, nOut, pIn: S.pressure(md, ci), pOut: S.pressure(md, co), vIn: S.velocity(md, ci.rate), vOut: S.velocity(md, co.rate) });
+  }
   return {
     rows, limits, maxD, compression,
     maxPooh: Math.max(...rows.map((r) => r.pooh)), maxPoohHead: Math.max(...rows.map((r) => r.poohHead)),
     minRih: Math.min(...rows.map((r) => r.rih)), minRihHead: Math.min(...rows.map((r) => r.rihHead)),
-    tdRih: last.rih, tdPooh: last.pooh, tvd: sv.tvd, dls: sv.dls,
+    tdRih: last.rih, tdPooh: last.pooh, tvd: sv.tvd, dls: sv.dls, parts: { in: rin.forces, out: rout.forces }, wire,
   };
 }
 
 /**
  * Special calculations (SmartOffice "Special Calc").
  *  - weak point window: ≥ 1.25 × max expected cable-head POOH, ≤ wire max tension − cable contribution at TD
- *  - minimal tool weight: smallest scaled string weight keeping RIH cable-head tension ≥ margin everywhere and the wire in tension at surface
+ *  - minimal tool weight: smallest scaled string weight keeping the wire in tension everywhere running in, with the margin, and in tension at surface
  */
 export function specialCalc(inp: RunPredictorInput, res: RunPredictorResult): SpecialCalc {
   const last = res.rows[res.rows.length - 1];
@@ -196,36 +311,21 @@ export function specialCalc(inp: RunPredictorInput, res: RunPredictorResult): Sp
   const margin = inp.op.toolMargin ?? 20;
   const W0 = inp.tools.reduce((s, t) => s + t.wt, 0);
   const scale = (f: number): RunPredictorInput => ({ ...inp, tools: inp.tools.map((t) => ({ ...t, wt: t.wt * f })) });
-  // only running in matters for the weight: the same traverse as calculate(), one direction
-  const sv = surveyFn(inp.well.survey);
-  const maxD = inp.op.maxDepth > 0 ? Math.min(inp.op.maxDepth, sv.td) : sv.td;
-  const grid = depthGrid(maxD, inp.well), fr = inp.friction;
-  const mu: Mu = { wire: fr.wire ?? fr.def, tool: fr.tool || {}, def: fr.def, factor: fr.factor || 1 };
-  const runsIn = (x: RunPredictorInput) => grid.every((D) => { const r = traverse(x, sv, D, -1, mu, 1); return r.Thead >= margin && r.Tsurf > 0; });
-  let lo = 0.01, hi = 10, best: number | null = null;
-  for (let i = 0; i < 30; i++) {
+  const grid = depthGrid(res.maxD, inp.well);
+  const runsIn = (x: RunPredictorInput) => { const S = solver(x); return grid.every((D) => { const r = S.run(D, -1); return r.minT >= margin && r.Tsurf > 0; }); };
+  // a pumped string can be too heavy as well as too light: when this one runs in, only lighter ones are looked at
+  const now = runsIn(inp);
+  let lo = 0.01, hi = now ? 1 : 10, best: number | null = now ? 1 : null;
+  for (let i = 0; i < 24; i++) {
     const f = (lo + hi) / 2;
     if (runsIn(scale(f))) { hi = f; best = f; } else lo = f;
   }
   return { wpMin, wpMax, wpOk: wpMax > wpMin, minToolWeight: best === null ? null : best * W0, margin, W0 };
 }
 
-/** Warnings shown in the KPI rail and stored with the prediction. */
-export function warnings(inp: RunPredictorInput, res: RunPredictorResult): { level: 'danger' | 'warning'; text: string }[] {
-  const out: { level: 'danger' | 'warning'; text: string }[] = [];
-  const od = Math.max(0, ...inp.tools.map((t) => t.od));
-  for (const g of inp.well.geometry) if (g.id > 0 && od >= g.id) out.push({ level: 'danger', text: `Tool OD ${od.toFixed(2)}" ≥ ID ${g.id.toFixed(3)}" of ${g.desc} (top ${g.top} m)` });
-  const pct = (res.maxPooh / inp.wire.maxTension) * 100;
-  if (pct > 100) out.push({ level: 'danger', text: `Predicted POOH ${res.maxPooh.toFixed(0)} kgf exceeds the wire maximum tension ${inp.wire.maxTension} kgf` });
-  else if (pct > 85) out.push({ level: 'warning', text: `Predicted POOH is ${pct.toFixed(0)} % of the wire maximum tension` });
-  if (res.compression !== null) out.push({ level: 'danger', text: `Tool string goes into compression at ${res.compression.toFixed(0)} m` });
-  if (inp.op.useWp && inp.op.wpLow > 0 && res.maxPoohHead > inp.op.wpLow) out.push({ level: 'warning', text: `Expected cable-head POOH ${res.maxPoohHead.toFixed(0)} kgf exceeds weak point low ${inp.op.wpLow} kgf` });
-  return out;
-}
-
 export const defaultOperationInputs = (): RunPredictorInput['op'] => ({
   id: 'default', user: '', comments: '',
-  fluidRih: 0, fluidPooh: 0, gasRih: 0, gasPooh: 0, speedRih: 50, speedPooh: 50,
+  speedRih: 0, speedPooh: 0,
   whpRih: 0, whpPooh: 0, sbfRih: 20, sbfPooh: 20,
   wpLow: 0, wpHigh: 0, useWp: false, maxDepth: 0,
   limits: { muLow: 10, muHigh: 10, rhoLow: 5, rhoHigh: 5 }, toolMargin: 20,

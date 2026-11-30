@@ -57,18 +57,26 @@ export interface Tool {
   color?: string;
 }
 
+/** The conditions from the row above down to this depth. */
+export interface ProfileRow { dir: 1 | -1; to: number; speed: number; whp: number; rate: number; tractor: number }   // m, m/min, kgf, m3/min, kgf
+
 export interface TensionLimits { muLow: number; muHigh: number; rhoLow: number; rhoHigh: number }  // percent
 
 export interface OperationInputs {
   id: string;
   user?: string;
   comments?: string;
-  fluidRih: number; fluidPooh: number;     // m3/h (recorded)
-  gasRih: number; gasPooh: number;         // m3/h (recorded)
-  speedRih: number; speedPooh: number;     // m/min (recorded)
+  speedRih: number; speedPooh: number;     // m/min
   whpRih: number; whpPooh: number;         // kgf — well head pressure acting on the wire area
   sbfRih: number; sbfPooh: number;         // kgf — stuffing box friction
-  wpLow: number; wpHigh: number;           // kgf — weak point window drawn on the chart
+  wpLow: number; wpHigh: number;           // kgf: weak point window
+  wpWarm?: number;                         // share of the weak point lost per °F over 70 °F (temperatures below)
+  surfF?: number | null; bottomF?: number | null;   // °F at surface and at the survey's last station
+  rateRih?: number; ratePooh?: number;     // m3/min, + pumped down, − producing up
+  visc?: number;                           // fluid viscosity, Pa·s
+  tractor?: number;                        // kgf, pulls the string in
+  sol?: number;                            // kgf, safe operating load at surface (0: not worked out)
+  profile?: ProfileRow[];                  // conditions that change with depth, in place of the figures above
   useWp: boolean;
   maxDepth: number;                        // m, 0 = well TD
   limits: TensionLimits;
@@ -76,8 +84,9 @@ export interface OperationInputs {
 }
 
 export interface Friction {
-  def: number;                    // default coefficient
-  wire?: number;                  // coefficient for the wire (defaults to def)
+  def: number;                    // running in: the tools, and the wire when it has none of its own
+  wire?: number;
+  out?: number; wireOut?: number; // pulling out (the same as in when left out)
   factor: number;                 // overwrite factor applied to everything
   tool: Record<string, number>;   // per tool name
 }
@@ -98,8 +107,16 @@ export interface ResultRow {
   poohHead: number;   // cable-head tension POOH, kgf
   stRih: number;      // wire stretch RIH, m
   stPooh: number;     // wire stretch POOH, m
-  tractor: number;    // minimum push force to run in, kgf (0 when the string runs under its own weight)
+  tractor: number;    // minimum push force to run in, kgf to keep the wire tight (0 when the string runs on its own weight)
   head: number;       // cable-head depth, m
+  minIn: number; minInAt: number;     // lowest tension anywhere on the wire, running in, kgf and m
+  minOut: number; minOutAt: number;   // the same, pulling out
+  slack: number;      // surface weight running in with no tension at the cable head, kgf
+  whpIn: number; whpOut: number;      // pressure force at this depth, kgf
+  solSw: number;      // surface weight at the safe operating load, kgf
+  solHead: number | null;             // cable-head tension then (the pick-up), kgf
+  wpLo: number; wpHi: number;         // weak point here, warm, kgf (0: none)
+  sw70: number; swLo: number; swHi: number;   // surface weight pulling 70 % and all of the low, and the high weak point
 }
 
 export interface LimitRow { D: number; rihLo: number; rihHi: number; poohLo: number; poohHi: number }
@@ -113,9 +130,15 @@ export interface RunPredictorResult {
   minRih: number;  minRihHead: number;
   tdRih: number;   tdPooh: number;
   tvd: number[];   dls: number[];     // per survey station
+  parts: { in: Forces; out: Forces };  // what makes up the tension at the last depth
+  wire: WirePoint[];                   // along the wire with the string at the last depth, from surface down
 }
 
 export interface SpecialCalc {
   wpMin: number; wpMax: number; wpOk: boolean;
   minToolWeight: number | null; margin: number; W0: number;
 }
+
+/** Forces on the string (head) and along the wire, kgf: + down the hole. */
+export interface Forces { weight: number; friction: number; fluid: number; tractor: number; wireWeight: number; wireFriction: number; wireFluid: number }
+export interface WirePoint { md: number; tIn: number; tOut: number; nIn: number; nOut: number; pIn: number; pOut: number; vIn: number; vOut: number }   // m, kgf, kgf per m, Pa, m/s

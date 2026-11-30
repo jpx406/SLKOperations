@@ -2183,3 +2183,16 @@ Owner's decisions: Run Predictor and Well Data only (tool strings from the exist
 - **Report:** the tool string prints as the QAF14010 sheet, on a page of its own, drawn by the same code as the Tool String Diagram. It is marked draft, not verified or approved. It is in Summary and Standard. The report is made on the server from the saved prediction, because the part pictures are server-only (`reportParts.ts` holds the list of parts for the page).
 
 **Verified:** `npm run check` (622 Node, 64 Worker tests; one compares the sheet in the report line for line with the diagram's own PDF). In the preview: job BHA with its connections, weight change moving the pull, undo, rollers, save, report with the sheet; Utilities tool string project added, undone, saved, PDF made and deleted; 1440 and 390 px, no console errors, no sideways scroll.
+
+## 6z.81 Run Predictor: compared with four Cerberus reports, better calculation, report in the same order
+
+- **Comparison:** the same wells, strings and conditions as four Cerberus 14.5 reports of the owner. The figures hold client wells, so they stay in `replica/sources/cerberus-runs.json` (gitignored); `tests/runPredictorBenchmark.test.ts` reads them and is skipped without the file. `tests/runPredictorPhysics.test.ts` checks the same physics by hand and always runs.
+- **Calculation (engine 1.0.0):** side force of the wire by the textbook sum of curve and weight (the old one over-predicted pulling out by up to 6.5 % in deviated wells); buoyancy of the string by the volume of its OD; the cable head a string length above the depth; friction in and out (0.30 / 0.25 on new predictions; older ones keep their one figure both ways); drag of the fluid on string and wire (speed, flow pumped down or producing); tractor; conditions by depth; stretch by true tension and heat; lowest tension anywhere on the wire; weak point lowered by heat; pick-up and overpull to the safe operating load and to 70 % of the weak point; production that stops the string.
+- **Fitted to these four reports only:** 0.713 (string lying on one side), 0.64 (fluid passing it upwards), 0.5 (wire speed), 0.05 % per °F (weak point).
+- **SmartOffice:** its one run (116° per 100 ft near the bottom) adds curve and weight the other way around and is now within 10 % instead of 3.6 %. The Cerberus reports are followed.
+- **Page:** Checks and Winch notes tabs, the overall status, speed and flow, temperatures, conditions by depth.
+- **Report:** NESR logo on every page, cover (job, status, every stop and caution, well drawing and path), reaching depth, working at depth, tools and wire, the QAF14010 sheet, contingencies and legend, graphs, winch operator's notes, input data. Own words and drawing; no Cerberus marks. The parts are still chosen; the choice starts again from Standard.
+
+Largest differences left: where the pump rate changes in the two long wells (up to 103 lb in, 102 lb out); the lowest tension there is 20 to 60 lb high.
+
+**Verified:** `npm run check` (660 Node, 64 Worker tests); report pages looked at for three of the wells; in the preview: run saved, conditions by depth added, checks and winch notes, 1440 and 390 px, no console errors, no sideways scroll.

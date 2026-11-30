@@ -10,7 +10,7 @@ import { runPdf } from '../src/shared/runPredictor/runPdf';
 const base = (over: Partial<RunData> = {}): RunData => ({
   ...emptyRun(),
   well: { depth_ref: 'bottom', survey: [{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: 10000, inc_deg: 0, azi_deg: 0 }], geometry: [], fluids: [] },
-  wire: { serial: 'W1', grade: 'GD31Mo', dia_in: 0.125, mbl_lb: 2700, limit_pct: 50, weight_lb_kft: 41.8, stretch_ft_kft_klb: 2.8, braided: false },
+  wire: { serial: 'W1', grade: 'GD31Mo', dia_in: 0.125, mbl_lb: 2700, limit_pct: 50, weight_lb_kft: 41.8, stretch_ft_kft_klb: 2.8, braided: false, water_lb_kft: null, max_temp_f: null, min_sheave_in: null },
   tools: [toTool({ name: 'Stem', length_ft: 10, od_in: 1.5, weight_lb: 150 })],
   op: { ...emptyRun().op, siwhp_psi: 0, sbf_rih_lb: 0, sbf_pooh_lb: 0 }, ...over,
 });
@@ -40,8 +40,8 @@ describe('the answer', () => {
   });
   it('lightens the string and the wire in brine', () => {
     const w = base(); w.well.fluids = [{ top_ft: 0, bottom_ft: 10000, name: 'Brine', density_pcf: 70 }];
-    const f = 1 - 1121.3 / 7850;
-    expect(predict(w).kpis!.td_pooh_lb).toBeCloseTo(568 * f, -1);
+    const wire = 418 * (9990 / 10000) * (1 - 1121.3 / 7850), string = 150 - 70 * (Math.PI / 4) * (1.5 / 12) ** 2 * 10;
+    expect(predict(w).kpis!.td_pooh_lb).toBeCloseTo(wire + string, -1);
   });
   it('warns over the working limit, near it, and when a tool does not pass', () => {
     expect(predict(base({ wire: { ...base().wire, mbl_lb: 1000 } })).warnings[0]).toMatchObject({ level: 'danger' });
@@ -141,29 +141,27 @@ it('reads saved data back as it was, and cuts what is out of range', () => {
 });
 describe('the parts of the report', () => {
   const full = base(); full.well.geometry = [{ top_ft: 0, length_ft: 9000, desc: '7 in casing', id_in: 6.1 }]; full.well.fluids = [{ top_ft: 0, bottom_ft: 10000, name: 'Brine', density_pcf: 70 }];
-  full.op.siwhp_psi = 15000; full.tools = [toTool({ name: 'Stem', length_ft: 5, od_in: 1.5, weight_lb: 60 })];
+  full.op.siwhp_psi = 15000; full.op.temp_surface_f = 80; full.op.temp_bottom_f = 220; full.op.wp_low_lb = 800; full.op.wp_high_lb = 1000; full.tools = [toTool({ name: 'Stem', length_ft: 5, od_in: 1.5, weight_lb: 60 })];
   const a = predict(full), special = { min_string_lb: 222, string_lb: 60, wp_min_lb: 100, wp_max_lb: 900, wp_ok: true };
   const pdf = (parts: ReportPart[]) => new TextDecoder('latin1').decode(runPdf({ name: 'T', data: full, answer: a, special, saved: 'now', savedAt: '2026-11-29T10:00:00Z', by: 'Me', parts }));
-  const title: Record<ReportPart, string> = { special: 'Least string to run in', tension_chart: 'Wire tension at surface', head_chart: 'Tension at the cable head \\(lb\\) against', stretch_chart: 'Wire stretch \\(ft\\) against', path: 'Well path', string_drawing: 'SLICKLINE STRING DIAGRAM', operation: '(Operation)', wire: '(Wire) Tj', friction: 'Friction and band', string: 'Tool string, top to bottom', casing: 'Casing and tubing', fluids: '(Fluids)', survey: '(Well survey)', tension_data: 'Tension at surface \\(lb\\)', head_data: '(Tension at the cable head \\(lb\\)) Tj', stretch_data: '(Wire stretch \\(ft\\)) Tj' };
+  const title: Record<ReportPart, string> = { reach: '(Reaching depth)', depth: '(Working at depth)', tools: '(The string weighs', special: 'Least string to run in', string_drawing: 'SLICKLINE STRING DIAGRAM', weak: '(Contingencies)', tension_chart: '(At the slack limit)', head_chart: '(Cable head tension) Tj', stretch_chart: '(Stretch \\(ft\\)) Tj', pressure_chart: '(Pressure along the wire', force_chart: '(Tension along the wire', flow_chart: '(Fluid speed', overpull_chart: '(Lowest tension on the wire)', path: '(Well path) Tj',
+    notes: "(Winch operator's notes)", operation: '(Operation) Tj', wire: 'Breaking strength \\(MBL\\)', friction: '(Friction and band)', string: '(Tool string, top to bottom)', casing: '(Casing and tubing)', fluids: '(Well fluid)', conditions: '(Temperature) Tj', survey: '(Survey data)', tension_data: '(Tension at surface \\(lb\\)) Tj', head_data: '(Tension at the cable head \\(lb\\)) Tj', stretch_data: '(Wire stretch \\(ft\\)) Tj' };
   it('prints each one only when it is chosen', () => {
     for (const { key } of REPORT_PARTS) {
-      if (key === 'wire') continue;   // its heading is also a label of the friction part
       expect(pdf([key]), key).toContain(title[key]);
       expect(pdf(ALL_PARTS.filter((x) => x !== key)), key).not.toContain(title[key]);
     }
-    expect(pdf(['wire'])).toContain('MBL / working limit');
-    expect(pdf(ALL_PARTS.filter((x) => x !== 'wire'))).not.toContain('MBL / working limit');
   });
-  it('always has the answer, the warnings and the notice, with nothing chosen', () => {
+  it('always has the cover, with every stop, the logo and the notice, with nothing chosen', () => {
     expect(a.warnings.some((w) => w.level === 'danger')).toBe(true);
-    for (const s of [pdf([]), pdf(ALL_PARTS)]) { expect(s).toContain('STOP: '); expect(s).toContain('Highest pull'); expect(s).toContain('Planning aid'); expect(s).toContain('Assumed: '); expect(s).not.toMatch(/NaN|undefined|Infinity/); }
+    for (const s of [pdf([]), pdf(ALL_PARTS)]) { expect(s).toContain('STOP: '); expect(s).toContain('Highest pull'); expect(s).toContain('(RUN PREDICTION)'); expect(s).toContain('Stop: with these inputs'); for (const c of a.status!.checks) if (c.level === 'red') expect(s).toContain(`(${c.code} `); expect(s.split('/Im1 Do').length).toBeGreaterThan(1); expect(s).toContain('Planning aid'); expect(s).toContain('Assumed: '); expect(s).not.toMatch(/NaN|undefined|Infinity/); }
   });
   it('remembers a choice, leaving out what it does not know', () => {
     expect(readParts(['survey', 'nonsense', 'special'])).toEqual(['special', 'survey']);
     expect(readParts([])).toEqual([]);
     expect(readParts(null)).toBeNull();
     expect(DEFAULT_PARTS.every((x) => ALL_PARTS.includes(x))).toBe(true);
-    expect([emptyParts(full), emptyParts(base())]).toEqual([[], ['casing', 'fluids']]);
+    expect([emptyParts(full), emptyParts(base())]).toEqual([[], ['casing', 'fluids', 'conditions']]);
   });
   it('keeps every value inside its column, however long', () => {
     const d = base(); d.facts = { ...d.facts, well: 'W'.repeat(80), rig: 'RIG NAME THAT GOES ON AND ON '.repeat(3) }; d.tools = [{ ...d.tools[0], name: 'M'.repeat(80) }];
@@ -186,7 +184,7 @@ describe('the parts of the report', () => {
   it('repeats the headings of a long table on each page', () => {
     const long = base(); long.well.survey = Array.from({ length: 200 }, (_, i) => ({ md_ft: i * 50, inc_deg: 0, azi_deg: 0 }));
     const s = new TextDecoder('latin1').decode(runPdf({ name: 'T', data: long, answer: predict(long), special: null, saved: '', savedAt: '2026-11-29T10:00:00Z', by: '', parts: ['survey'] }));
-    expect(s.split('(Azimuth)').length - 1).toBe(s.split('/Type /Page ').length - 1);
+    expect(s.split('(Azimuth)').length - 1).toBe(s.split('/Type /Page ').length - 2);   // all but the cover
   });
 });
 
@@ -195,4 +193,39 @@ it('makes the PDF', () => {
   expect(s.startsWith('%PDF')).toBe(true);
   expect(s).toContain('Planning aid');
   expect(s).not.toMatch(/NaN|undefined/);
+});
+
+describe('the checks and the winch notes', () => {
+  const of = (d: RunData) => predict(d), code = (d: RunData, c: string) => of(d).status!.checks.find((x) => x.code === c)!;
+  it('are green on an easy run and red when it can’t be done', () => {
+    expect(of(base()).status!.checks.filter((c) => c.level === 'red')).toEqual([]);
+    const no = base({ op: { ...base().op, siwhp_psi: 15000 } });
+    expect(of(no).status).toMatchObject({ overall: 'red' }); expect(code(no, 'T2').level).toBe('red'); expect(code(no, 'B1').level).toBe('red');
+  });
+  it('say what is not worked out rather than guess', () => {
+    expect([code(base(), 'WP1').level, code(base(), 'MD2').level, code(base(), 'T7').level]).toEqual(['na', 'na', 'na']);
+    expect(code(base(), 'F1').text[0]).toMatch(/needs the fluid/);
+  });
+  it('work out the overpull by hand: the safe operating load less the wire, less the string', () => {
+    const d = base(), w = of(d).winch, last = w[w.length - 1];
+    expect(w.map((r) => r.depth).slice(0, 3)).toEqual([10, 500, 1000]); expect(last.depth).toBe(10000);
+    expect(last.sol).toBeCloseTo(1350, 3); expect(last.pick!).toBeCloseTo(1350 - 41.8 * 9.99, 0);
+    expect(code(d, 'MD1').text[0]).toMatch(/782 lb/);
+    expect(last.sw70).toBeNull();
+  });
+  it('compare the pull on the weak point with the breaking strength', () => {
+    const d = base({ op: { ...base().op, wp_low_lb: 2000, wp_high_lb: 2600 } });
+    expect(code(d, 'WP2').level).toBe('red'); expect(code(d, 'WP2').text[0]).toMatch(/111\.\d %/);
+  });
+  it('read back a prediction kept before, with one friction for both ways', () => {
+    const old = JSON.parse(JSON.stringify(base())); old.friction = { wire: 0.2, tools: 0.15, factor: 1 }; for (const key of ['speed_rih_fpm', 'profile', 'visc_cp', 'temp_surface_f']) delete old.op[key];
+    const d = (cleanRun(old) as { data: RunData }).data;
+    expect(d.friction).toEqual({ wire: 0.2, wire_out: 0.2, tools: 0.15, tools_out: 0.15, factor: 1 }); expect(d.op).toMatchObject({ speed_rih_fpm: 100, profile: [], visc_cp: 1, temp_surface_f: null });
+  });
+  it('keep the conditions by depth in order, and say so in the report', () => {
+    const row = { speed_fpm: 200, whp_psi: 900, rate_bpm: 2, tractor_lb: 0 }, d = (cleanRun({ ...base(), op: { ...base().op, profile: [{ ...row, dir: 'out', to_ft: 9000 }, { ...row, dir: 'in', to_ft: 10000 }, { ...row, dir: 'in', to_ft: 4000 }, { dir: 'in' }] } }) as { data: RunData }).data;
+    expect(d.op.profile.map((r) => [r.dir, r.to_ft])).toEqual([['in', 4000], ['in', 10000], ['out', 9000]]);
+    const s = new TextDecoder('latin1').decode(runPdf({ name: 'T', data: d, answer: predict(d), special: null, saved: '', savedAt: '2026-11-29T10:00:00Z', by: '', parts: ['operation', 'conditions'] }));
+    expect(s).toContain('Changes with depth'); expect(s).toContain('(Conditions on the way in)');
+  });
 });

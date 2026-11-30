@@ -2,7 +2,8 @@
 // input here, with the checks around it. A prediction keeps its own copy of the well, wire and string, so a later change
 // to any of them does not change what was predicted.
 import { MAX_ROWS, PART_KINDS, type PartKind, type Row } from '../diagram';
-import { calculate, defaultOperationInputs, specialCalc } from './engine';
+import { calculate, defaultOperationInputs, displacedKg, solver, specialCalc } from './engine';
+import { runStatus, winchRows, type RunStatus, type WinchRow } from './runStatus';
 import type { RunPredictorInput, RunPredictorResult, SpecialCalc } from './types';
 import { FT, LB, ftToM, kgToLb, kgKmToLbKft, lbKftToKgKm, lbToKg, mToFt, pcfToKgm3, steelWireDefaults, stretchImpToSi, stretchSiToImp, whpForceKgf } from './units';
 
@@ -16,7 +17,10 @@ const between = (v: unknown, lo: number, hi: number): number | null => { const n
 const or = (v: number | null, d: number) => (v === null ? d : v);
 const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
 
-export const ENGINE_VERSION = '0.9.1';
+export const ENGINE_VERSION = '1.0.0';
+/** Share of the weak point lost per °F over 70 °F, from the four Cerberus reports (0.91 at 269 °F). */
+const WP_WARM = 0.0005;
+const BBL = 0.158987294928;   // m3
 export const DEFAULT_LIMIT_PCT = 50;
 
 export interface SurveyRow { md_ft: number; inc_deg: number; azi_deg: number }
@@ -43,13 +47,19 @@ export interface RunWire {
   serial: string; grade: string; dia_in: number | null; mbl_lb: number | null; limit_pct: number;
   /** null: worked out for solid steel wire (never for braided line, where it has to be typed). */
   weight_lb_kft: number | null; stretch_ft_kft_klb: number | null; braided: boolean;
+  /** null: worked out from the weight in air. */
+  water_lb_kft: number | null; max_temp_f: number | null; min_sheave_in: number | null;
 }
 export interface RunFacts { drss_no: string; ticket_no: string; client: string; well: string; field: string; rig: string; unit_number: string; date: string; prepared_by: string; comments: string }
 export interface RunOp {
   siwhp_psi: number | null; sbf_rih_lb: number; sbf_pooh_lb: number; max_depth_ft: number | null;
   wp_low_lb: number | null; wp_high_lb: number | null; mu_band_pct: number; rho_band_pct: number; tool_margin_lb: number;
+  speed_rih_fpm: number; speed_pooh_fpm: number; rate_rih_bpm: number; rate_pooh_bpm: number; visc_cp: number; tractor_lb: number; winch_lb: number | null;
+  temp_surface_f: number | null; temp_bottom_f: number | null; profile: RunProfileRow[];
 }
-export interface RunFriction { wire: number; tools: number; factor: number }
+/** Conditions down to a depth, when they change on the way (pumping down). Rates: + pumped down, − producing up. */
+export interface RunProfileRow { dir: 'in' | 'out'; to_ft: number; speed_fpm: number; whp_psi: number; rate_bpm: number; tractor_lb: number }
+export interface RunFriction { wire: number; wire_out: number; tools: number; tools_out: number; factor: number }
 export interface RunData {
   facts: RunFacts; job_id: string | null; run_no: number | null; well_id: string | null; well_source: string;
   well: WellData; wire: RunWire; tools: RunTool[]; op: RunOp; friction: RunFriction;
@@ -59,9 +69,10 @@ export const EMPTY_FACTS: RunFacts = { drss_no: '', ticket_no: '', client: '', w
 export const emptyWell = (): WellData => ({ depth_ref: 'bottom', survey: [], geometry: [], fluids: [] });
 export const emptyRun = (): RunData => ({
   facts: { ...EMPTY_FACTS }, job_id: null, run_no: null, well_id: null, well_source: '', well: emptyWell(),
-  wire: { serial: '', grade: '', dia_in: null, mbl_lb: null, limit_pct: DEFAULT_LIMIT_PCT, weight_lb_kft: null, stretch_ft_kft_klb: null, braided: false },
-  tools: [], op: { siwhp_psi: null, sbf_rih_lb: 44, sbf_pooh_lb: 44, max_depth_ft: null, wp_low_lb: null, wp_high_lb: null, mu_band_pct: 10, rho_band_pct: 5, tool_margin_lb: 44 },
-  friction: { wire: 0.2, tools: 0.2, factor: 1 },
+  wire: { serial: '', grade: '', dia_in: null, mbl_lb: null, limit_pct: DEFAULT_LIMIT_PCT, weight_lb_kft: null, stretch_ft_kft_klb: null, braided: false, water_lb_kft: null, max_temp_f: null, min_sheave_in: null },
+  tools: [], op: { siwhp_psi: null, sbf_rih_lb: 44, sbf_pooh_lb: 44, max_depth_ft: null, wp_low_lb: null, wp_high_lb: null, mu_band_pct: 10, rho_band_pct: 5, tool_margin_lb: 44,
+    speed_rih_fpm: 100, speed_pooh_fpm: 100, rate_rih_bpm: 0, rate_pooh_bpm: 0, visc_cp: 1, tractor_lb: 0, winch_lb: null, temp_surface_f: null, temp_bottom_f: null, profile: [] },
+  friction: { wire: 0.3, wire_out: 0.25, tools: 0.3, tools_out: 0.25, factor: 1 },
 });
 
 /* ------------------------------------------------------------------ reading saved or uploaded data */
@@ -117,16 +128,27 @@ export function cleanRun(v: unknown): { data: RunData } | { error: string } {
   if (arr(o.tools).length > MAX_ROWS) return { error: `A string has at most ${MAX_ROWS} parts` };
   const facts = { ...EMPTY_FACTS };
   for (const k of Object.keys(facts) as (keyof RunFacts)[]) facts[k] = str(f[k], k === 'comments' ? 500 : 120);
-  const D = emptyRun();
+  const D = emptyRun(), wIn = or(between(fr.wire, 0, 1), D.friction.wire), tIn = or(between(fr.tools, 0, 1), D.friction.tools);
+  const profile: RunProfileRow[] = [];
+  for (const r0 of arr(op.profile).slice(0, 60)) {
+    const r = obj(r0), to = between(r.to_ft, 1, 60000);
+    if (to === null) continue;
+    profile.push({ dir: r.dir === 'out' ? 'out' : 'in', to_ft: round(to), speed_fpm: or(between(r.speed_fpm, 0, 2000), 0), whp_psi: or(between(r.whp_psi, 0, 30000), 0), rate_bpm: or(between(r.rate_bpm, -100, 100), 0), tractor_lb: or(between(r.tractor_lb, 0, 10000), 0) });
+  }
+  profile.sort((a, b) => (a.dir === b.dir ? a.to_ft - b.to_ft : a.dir === 'in' ? -1 : 1));
   return { data: {
     facts, job_id: str(o.job_id, 60) || null, run_no: between(o.run_no, 1, 99), well_id: str(o.well_id, 60) || null, well_source: str(o.well_source, 200), well: w.well,
     wire: { serial: str(wire.serial, 80), grade: str(wire.grade, 80), dia_in: between(wire.dia_in, 0.02, 1), mbl_lb: between(wire.mbl_lb, 1, 100000), limit_pct: or(between(wire.limit_pct, 10, 90), DEFAULT_LIMIT_PCT),
-      weight_lb_kft: between(wire.weight_lb_kft, 1, 2000), stretch_ft_kft_klb: between(wire.stretch_ft_kft_klb, 0.01, 100), braided: wire.braided === true },
+      weight_lb_kft: between(wire.weight_lb_kft, 1, 2000), stretch_ft_kft_klb: between(wire.stretch_ft_kft_klb, 0.01, 100), braided: wire.braided === true,
+      water_lb_kft: between(wire.water_lb_kft, 1, 2000), max_temp_f: between(wire.max_temp_f, 50, 1000), min_sheave_in: between(wire.min_sheave_in, 1, 60) },
     tools: arr(o.tools).map(toTool),
     op: { siwhp_psi: between(op.siwhp_psi, 0, 30000), sbf_rih_lb: or(between(op.sbf_rih_lb, 0, 2000), D.op.sbf_rih_lb), sbf_pooh_lb: or(between(op.sbf_pooh_lb, 0, 2000), D.op.sbf_pooh_lb),
       max_depth_ft: between(op.max_depth_ft, 1, 60000), wp_low_lb: between(op.wp_low_lb, 0, 20000), wp_high_lb: between(op.wp_high_lb, 0, 20000),
-      mu_band_pct: or(between(op.mu_band_pct, 0, 50), 10), rho_band_pct: or(between(op.rho_band_pct, 0, 50), 5), tool_margin_lb: or(between(op.tool_margin_lb, 0, 2000), D.op.tool_margin_lb) },
-    friction: { wire: or(between(fr.wire, 0, 1), 0.2), tools: or(between(fr.tools, 0, 1), 0.2), factor: or(between(fr.factor, 0.1, 5), 1) },
+      mu_band_pct: or(between(op.mu_band_pct, 0, 50), 10), rho_band_pct: or(between(op.rho_band_pct, 0, 50), 5), tool_margin_lb: or(between(op.tool_margin_lb, 0, 2000), D.op.tool_margin_lb),
+      speed_rih_fpm: or(between(op.speed_rih_fpm, 0, 2000), D.op.speed_rih_fpm), speed_pooh_fpm: or(between(op.speed_pooh_fpm, 0, 2000), D.op.speed_pooh_fpm), rate_rih_bpm: or(between(op.rate_rih_bpm, -100, 100), 0), rate_pooh_bpm: or(between(op.rate_pooh_bpm, -100, 100), 0),
+      visc_cp: or(between(op.visc_cp, 0.01, 1000), 1), tractor_lb: or(between(op.tractor_lb, 0, 10000), 0), winch_lb: between(op.winch_lb, 1, 100000), temp_surface_f: between(op.temp_surface_f, -60, 250), temp_bottom_f: between(op.temp_bottom_f, -60, 700), profile },
+    // one friction for both ways in a prediction kept before 6z.81
+    friction: { wire: wIn, wire_out: or(between(fr.wire_out, 0, 1), fr.wire === undefined ? D.friction.wire_out : wIn), tools: tIn, tools_out: or(between(fr.tools_out, 0, 1), fr.tools === undefined ? D.friction.tools_out : tIn), factor: or(between(fr.factor, 0.1, 5), 1) },
   } };
 }
 
@@ -188,6 +210,8 @@ export function missingInputs(d: RunData): string[] {
   if (d.op.siwhp_psi === null) out.push('The wellhead pressure (SIWHP); 0 when there is none');
   return out;
 }
+/** Weight in water over the weight in air: solid steel, or the usual figure for braided line (more volume for its weight). */
+export const waterShare = (w: RunWire) => (w.braided ? 0.827 : 6850 / 7850);
 export function toEngine(d: RunData): RunPredictorInput {
   const def = wireDefaults(d.wire), dia = d.wire.dia_in ?? 0;
   const s = d.well.survey.map((r) => ({ md: ftToM(r.md_ft), inc: r.inc_deg, azi: r.azi_deg }));
@@ -200,11 +224,14 @@ export function toEngine(d: RunData): RunPredictorInput {
     well: { loc: d.facts.field, name: d.facts.well, depthRef: d.well.depth_ref, survey: s,
       geometry: d.well.geometry.map((g) => ({ top: ftToM(g.top_ft), desc: g.desc, kind: 'Casing' as const, len: ftToM(g.length_ft), id: g.id_in ?? 0 })),
       sections: d.well.fluids.map((f) => ({ name: f.name, top: ftToM(f.top_ft), bottom: ftToM(f.bottom_ft), type: f.name, rho: pcfToKgm3(f.density_pcf) })) },
-    wire: { name: d.wire.serial, dia, breaking: lbToKg(d.wire.mbl_lb ?? 0), maxTension: lbToKg(workingLimitLb(d.wire) ?? 0), wAir, wH2O: wAir * (6850 / 7850), stretch: stretchImpToSi(d.wire.stretch_ft_kft_klb ?? def.stretch_ft_kft_klb ?? 0) },
+    wire: { name: d.wire.serial, dia, breaking: lbToKg(d.wire.mbl_lb ?? 0), maxTension: lbToKg(workingLimitLb(d.wire) ?? 0), wAir, wH2O: d.wire.water_lb_kft ? lbKftToKgKm(d.wire.water_lb_kft) : wAir * waterShare(d.wire), stretch: stretchImpToSi(d.wire.stretch_ft_kft_klb ?? def.stretch_ft_kft_klb ?? 0) },
     tools: d.tools.map((t) => ({ name: t.name, len: ftToM(t.length_ft ?? 0), od: t.od_in ?? 0, idd: 0, wt: lbToKg(t.weight_lb ?? 0), rollers: t.rollers_pct > 0, rollersPct: t.rollers_pct })),
-    friction: { def: d.friction.tools, wire: d.friction.wire, factor: d.friction.factor, tool: {} },
+    friction: { def: d.friction.tools, wire: d.friction.wire, out: d.friction.tools_out, wireOut: d.friction.wire_out, factor: d.friction.factor, tool: {} },
     op: { ...defaultOperationInputs(), id: d.facts.drss_no || d.facts.ticket_no || 'run', whpRih: whp, whpPooh: whp, sbfRih: lbToKg(d.op.sbf_rih_lb), sbfPooh: lbToKg(d.op.sbf_pooh_lb),
       wpLow: lbToKg(d.op.wp_low_lb ?? 0), wpHigh: lbToKg(d.op.wp_high_lb ?? 0), useWp: !!d.op.wp_low_lb, maxDepth: max, toolMargin: lbToKg(d.op.tool_margin_lb),
+      speedRih: ftToM(d.op.speed_rih_fpm), speedPooh: ftToM(d.op.speed_pooh_fpm), rateRih: d.op.rate_rih_bpm * BBL, ratePooh: d.op.rate_pooh_bpm * BBL, visc: d.op.visc_cp / 1000, tractor: lbToKg(d.op.tractor_lb), sol: lbToKg(workingLimitLb(d.wire) ?? 0),
+      surfF: d.op.temp_surface_f, bottomF: d.op.temp_bottom_f, wpWarm: WP_WARM,
+      profile: d.op.profile.map((p) => ({ dir: p.dir === 'in' ? (-1 as const) : (1 as const), to: ftToM(p.to_ft), speed: ftToM(p.speed_fpm), whp: whpForceKgf(p.whp_psi, dia), rate: p.rate_bpm * BBL, tractor: lbToKg(p.tractor_lb) })),
       limits: { muLow: d.op.mu_band_pct, muHigh: d.op.mu_band_pct, rhoLow: d.op.rho_band_pct, rhoHigh: d.op.rho_band_pct } },
   };
 }
@@ -241,7 +268,7 @@ export function runWarnings(d: RunData, k: RunKpis): RunWarning[] {
   if (k.no_go_to_ft !== null) add('danger', k.no_go_to_ft === 0
     ? `The string does not go in on its own: it weighs ${whole(k.string_weight_lb)} lb and the wellhead pressure and stuffing box hold up to ${whole(k.surface_need_lb)} lb at surface. Add stem weight`
     : `Running in, the wire goes slack at surface down to ${whole(k.no_go_to_ft)} ft (lowest ${whole(k.min_rih_lb)} lb). Add stem weight`);
-  if (k.compression_ft !== null && k.compression_ft > 0) add('danger', `The string stops pulling the wire at ${whole(k.compression_ft)} ft: too steep for its weight and friction`);
+  if (k.compression_ft !== null && k.compression_ft > 0) add('danger', `The wire goes slack downhole with the string at ${whole(k.compression_ft)} ft: too steep or too much flow for its weight and friction`);
   if (k.max_pooh_pct > 100) add('danger', `Pulling out needs ${whole(k.max_pooh_lb)} lb, over the wire working limit of ${whole(k.limit_lb)} lb (${d.wire.limit_pct} % of MBL)`);
   else if (k.max_pooh_pct > 85) add('warning', `Pulling out needs ${Math.round(k.max_pooh_pct)} % of the wire working limit`);
   if (k.max_pooh_pct <= 100 && k.max_pooh_high_lb > k.limit_lb) add('warning', `With the friction ${d.op.mu_band_pct} % higher, pulling out needs ${whole(k.max_pooh_high_lb)} lb: over the working limit`);
@@ -262,6 +289,7 @@ export function runNotes(d: RunData): string[] {
   if (d.well_source) out.push(d.well_source);
   out.push(`Working limit: ${d.wire.limit_pct} % of MBL`);
   if (d.wire.weight_lb_kft === null && !d.wire.braided) out.push('Wire weight worked out for solid steel of this size');
+  if (d.wire.water_lb_kft === null && d.wire.braided && d.well.fluids.length) out.push('Weight of the line in water taken as 82.7 % of its weight in air');
   if (d.wire.stretch_ft_kft_klb === null && !d.wire.braided) out.push('Wire stretch worked out from steel (E = 200 GPa)');
   if (depth > td + 0.1 && s.length) out.push(`The survey ends at ${whole(td)} ft: below it the well carries on at ${s[s.length - 1].inc_deg}°`);
   if (!d.well.fluids.length) out.push('No fluids: gas all the way (no buoyancy)');
@@ -270,18 +298,24 @@ export function runNotes(d: RunData): string[] {
     for (const f of d.well.fluids) { if (f.top_ft > reach + 0.1) gap = true; reach = Math.max(reach, f.bottom_ft); }
     if (gap || reach < depth - 0.1) out.push('The fluids do not cover the whole depth: gas (no buoyancy) where there is none');
   }
+  const dragged = d.well.fluids.some((f) => f.density_pcf > 0);
+  if (dragged && !d.well.geometry.some((g) => g.id_in)) out.push('No casing or tubing ID: the drag of the fluid is left out');
+  const heavy = Math.max(0, ...d.well.fluids.map((f) => f.density_pcf)), float = d.tools.filter((t) => t.weight_lb !== null && t.od_in && t.length_ft && heavy > 0 && displacedKg({ name: '', len: ftToM(t.length_ft), od: t.od_in, idd: 0, wt: lbToKg(t.weight_lb) }, pcfToKgm3(heavy)) >= lbToKg(t.weight_lb));
+  if (float.length) out.push(`By its OD and weight, ${float.map((t) => t.name).slice(0, 3).join(', ')} would float: check both`);
+  out.push(d.op.temp_surface_f === null || d.op.temp_bottom_f === null ? 'No temperatures: no heat in the stretch, and the weak point is not reduced' : `Weak point reduced by ${WP_WARM * 1000} % for each 10 °F over 70 °F`);
   const c = surveyTotals(s);
   if (c.max_dls !== null && c.max_dls > DLS_CHECK) out.push(`Check the survey: ${c.max_dls}° per 100 ft at ${whole(c.max_dls_ft!)} ft`);
   if (d.tools.some((t) => t.od_in === null)) out.push('Some parts have no OD: the bore check leaves them out');
   if (!d.well.geometry.some((g) => g.id_in)) out.push('No casing or tubing ID: the tool OD is not checked against the bore');
   return out;
 }
-export interface RunAnswer { missing: string[]; result: RunPredictorResult | null; kpis: RunKpis | null; warnings: RunWarning[]; notes: string[] }
+export interface RunAnswer { missing: string[]; result: RunPredictorResult | null; kpis: RunKpis | null; warnings: RunWarning[]; notes: string[]; status: RunStatus | null; winch: WinchRow[] }
+export const NO_ANSWER: Omit<RunAnswer, 'missing'> = { result: null, kpis: null, warnings: [], notes: [], status: null, winch: [] };
 export function predict(d: RunData): RunAnswer {
   const missing = missingInputs(d);
-  if (missing.length) return { missing, result: null, kpis: null, warnings: [], notes: [] };
-  const result = calculate(toEngine(d), { limits: true }), kpis = runKpis(d, result);
-  return { missing, result, kpis, warnings: runWarnings(d, kpis), notes: runNotes(d) };
+  if (missing.length) return { missing, ...NO_ANSWER };
+  const inp = toEngine(d), result = calculate(inp, { limits: true, pulls: true }), kpis = runKpis(d, result);
+  return { missing, result, kpis, warnings: runWarnings(d, kpis), notes: runNotes(d), status: runStatus(d, inp, result), winch: winchRows(inp, result.maxD, solver(inp)) };
 }
 export interface RunSpecial { min_string_lb: number | null; string_lb: number; wp_min_lb: number; wp_max_lb: number; wp_ok: boolean }
 /** The least string weight that still runs in, and the weak point window. Slower: 30 predictions. */
@@ -294,7 +328,7 @@ export function runSpecial(d: RunData, res: RunPredictorResult): RunSpecial {
 export interface JobForRun {
   id: string; drss_no: string | null; ticket_no: string | null; well: string | null; field: string | null; rig: string | null; unit_number: string | null; start_date: string | null; client: string | null;
   siwhp_psi: number | null; target_depth_ft: number | null; max_inclination_deg: number | null; max_deviation_depth_ft: number | null; min_restriction_in: number | null; min_restriction_depth_ft: number | null;
-  fluid_type: string | null; fluid_weight_pcf: number | null;
+  fluid_type: string | null; fluid_weight_pcf: number | null; bht_f?: number | null;
 }
 /** A path from the job's own figures, for a job whose well has no survey: straight, built to the maximum deviation at its
  *  depth, then held. Rough on purpose, and said so. */
@@ -319,7 +353,7 @@ export function runFromJob(j: JobForRun, o: { saved: { id: string; well: WellDat
   if (j.min_restriction_in) d.well.geometry = [...d.well.geometry, { top_ft: j.min_restriction_depth_ft ?? 0, length_ft: 1, desc: 'Minimum restriction', id_in: j.min_restriction_in }].sort((a, b) => a.top_ft - b.top_ft);
   if (o.wire) d.wire = { ...d.wire, serial: o.wire.serial, grade: o.wire.grade ?? '', dia_in: parseWireSize(o.wire.size), mbl_lb: o.wire.mbl_lb, braided: isBraided(o.wire.size) };
   d.tools = o.tools;
-  d.op.siwhp_psi = j.siwhp_psi; d.op.max_depth_ft = j.target_depth_ft;
+  d.op.siwhp_psi = j.siwhp_psi; d.op.max_depth_ft = j.target_depth_ft; d.op.temp_bottom_f = j.bht_f ?? null; if (j.bht_f) d.op.temp_surface_f = 80;
   return d;
 }
 

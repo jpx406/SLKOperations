@@ -69,7 +69,7 @@ export class PdfDoc {
   readonly width: number;
   readonly height: number;
   readonly margin = 42;
-  private pages: string[][] = [];
+  protected pages: string[][] = [];
   private images: { width: number; height: number; data: Uint8Array }[] = [];
   y = 0;
 
