@@ -2210,3 +2210,10 @@ Largest differences left: where the pump rate changes in the two long wells (up 
 Against the four reports: ABQQ and both HZEM as before or closer by about 1 lb on average, KHRS pulling out 12.1 lb on average (9.9 before).
 
 **Verified:** `npm run check` (693 Node, 66 Worker tests); report pages looked at; in the preview: every new tab and dialog, a winch file made from a Cerberus table gave back friction 0.306 in and 0.246 out (0.30 and 0.25) and a 61 lb stuffing box (60), defaults saved and removed, 1440 and 390 px, no console errors, no sideways scroll.
+
+## 6z.83 Run Predictor: defaults by country, changes kept to the job
+
+- **Owner's decision (replaces 6z.82):** every job starts with the defaults of its country, set by an admin, or the app's own. No personal defaults. What is changed stays with that job: its next prediction starts from its last one, and no other job changes. Any personal defaults saved under 6z.82 are ignored.
+- The Defaults dialog shows the country of the prediction; only an admin can save or remove them (checked on the server, in the audit trail).
+
+**Verified:** `npm run check` (693 Node, 67 Worker tests: admin only, kept to the job, other jobs and predictions already made unchanged); the dialog in the preview at 390 px, no console errors, no sideways scroll.

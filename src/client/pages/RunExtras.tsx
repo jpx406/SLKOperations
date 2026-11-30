@@ -180,22 +180,26 @@ export function FieldTab({ d, set, canEdit }: { d: RunData; set: Set; canEdit: b
 }
 export const fieldLine = (pts: FieldPoint[] | undefined, dir: 'in' | 'out') => (pts ?? []).filter((p) => p.dir === dir);
 
-// ---- defaults
-interface Defaults { mine: RunDefaults | null; everyone: RunDefaults | null; country: string | null }
-export function DefaultsDialog({ d, set, canEdit, onClose }: { d: RunData; set: Set; canEdit: boolean; onClose: () => void }) {
-  const qc = useQueryClient(), q = useQuery({ queryKey: ['run-defaults'], queryFn: () => api<Defaults>('/run-predictor/defaults') }), [msg, setMsg] = useState('');
-  const done = (t: string) => { setMsg(t); void qc.invalidateQueries({ queryKey: ['run-defaults'] }); };
-  const save = useMutation({ mutationFn: (scope: 'mine' | 'everyone') => api('/run-predictor/defaults', { method: 'PUT', json: { scope, data: pickDefaults(d) } }), onSuccess: (_, s) => done(s === 'mine' ? 'Saved as yours.' : 'Saved for everyone.') });
-  const drop = useMutation({ mutationFn: (scope: 'mine' | 'everyone') => api('/run-predictor/defaults', { method: 'PUT', json: { scope, data: null } }), onSuccess: () => done('Removed.') });
-  const use = (v: RunDefaults | null) => { const x = v ? applyDefaults(d, v) : applyDefaults(d, pickDefaults(emptyRun())); set({ op: x.op, friction: x.friction, wire: x.wire }); setMsg('Put on this prediction. Save it to keep them.'); };
+// ---- defaults: the country's, set by an admin; what is changed here stays with this prediction and its job
+interface Defaults { defaults: RunDefaults | null; country: string | null; canSet: boolean }
+export function DefaultsDialog({ d, set, canEdit, country, onClose }: { d: RunData; set: Set; canEdit: boolean; country: string; onClose: () => void }) {
+  const qc = useQueryClient(), key = ['run-defaults', country], q = useQuery({ queryKey: key, queryFn: () => api<Defaults>(`/run-predictor/defaults?country=${encodeURIComponent(country)}`) }), [msg, setMsg] = useState('');
+  const save = useMutation({ mutationFn: (data: RunDefaults | null) => api('/run-predictor/defaults', { method: 'PUT', json: { country, data } }), onSuccess: (_, v) => { setMsg(v ? `Saved. New jobs in ${country} start with these.` : `Removed. New jobs in ${country} start with the app’s own.`); void qc.invalidateQueries({ queryKey: key }); } });
+  const use = (v: RunDefaults | null) => { const x = applyDefaults(d, v ?? pickDefaults(emptyRun())); set({ op: x.op, friction: { ...x.friction, sections: v ? x.friction.sections : undefined }, wire: x.wire }); setMsg('Put on this prediction. Save it to keep them.'); };
+  const v = q.data?.defaults ?? null;
   return (
     <Dialog title="Defaults" onClose={onClose}>
       <div className="space-y-4 text-sm">
-        <p className="text-xs text-text-muted">What new predictions start with: friction, stuffing box, speeds, limits, drag and how it is worked out. Not the well, the wire, the pressures or the string. Yours come first, then everyone’s.</p>
-        {(save.error ?? drop.error) && <Banner tone="danger">{(save.error ?? drop.error)!.message}</Banner>}{msg && <Banner tone="success">{msg}</Banner>}
-        {q.isPending ? <Skeleton className="h-24" /> : q.isError ? <Banner tone="danger">{q.error.message}</Banner> : ([['mine', 'Mine', q.data.mine], ['everyone', `Everyone’s${q.data.country ? ` (${q.data.country})` : ''}`, q.data.everyone]] as const).map(([s, l, v]) => <div key={s} className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-32 flex-1 font-semibold">{l}<span className="block text-xs font-normal text-text-muted">{v ? `Friction ${v.friction.wire} in, ${v.friction.wire_out} out · working limit ${v.limit_pct} %` : 'Not set'}</span></span>
-          {canEdit && <Button size="sm" loading={save.isPending && save.variables === s} onClick={() => { setMsg(''); save.mutate(s); }}>Save this prediction’s</Button>}{canEdit && v && <Button size="sm" onClick={() => use(v)}>Use</Button>}{canEdit && v && <Button size="sm" variant="ghost" aria-label={`Remove: ${l}`} onClick={() => drop.mutate(s)}><Trash2 aria-hidden className="size-3.5" /></Button>}</div>)}
-        {canEdit && <div className="border-t border-border pt-3"><Button size="sm" onClick={() => use(null)}>Use the app’s own</Button></div>}
+        <p className="text-xs text-text-muted">Every job starts with the defaults of its country, set by an admin, or with the app’s own when there are none: friction, stuffing box, speeds, limits, drag and how it is worked out. What you change on a prediction stays with it and its job, and never changes other jobs.</p>
+        {save.error && <Banner tone="danger">{save.error.message}</Banner>}{msg && <Banner tone="success">{msg}</Banner>}
+        {q.isPending ? <Skeleton className="h-24" /> : q.isError ? <Banner tone="danger">{q.error.message}</Banner> : <>
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-40 flex-1 font-semibold">{country}<span className="block text-xs font-normal text-text-muted">{v ? `Friction ${v.friction.wire} in, ${v.friction.wire_out} out · working limit ${v.limit_pct} %` : 'Not set: the app’s own are used'}</span></span>
+            {canEdit && v && <Button size="sm" onClick={() => use(v)}>Put on this prediction</Button>}</div>
+          {canEdit && <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-40 flex-1 font-semibold">The app’s own<span className="block text-xs font-normal text-text-muted">Friction 0.3 in, 0.25 out · working limit 50 %</span></span><Button size="sm" onClick={() => use(null)}>Put on this prediction</Button></div>}
+          {q.data.canSet ? <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-40 flex-1 font-semibold">Admin<span className="block text-xs font-normal text-text-muted">For new jobs in {country}. Predictions already made do not change.</span></span>
+            <Button size="sm" loading={save.isPending && !!save.variables} onClick={() => { setMsg(''); save.mutate(pickDefaults(d)); }}>Save this prediction’s as the defaults</Button>{v && <Button size="sm" variant="ghost" aria-label={`Remove the defaults of ${country}`} onClick={() => { setMsg(''); save.mutate(null); }}><Trash2 aria-hidden className="size-3.5" /></Button>}</div>
+            : <p className="border-t border-border pt-3 text-xs text-text-subtle">An admin sets the defaults of the country.</p>}
+        </>}
       </div>
     </Dialog>
   );

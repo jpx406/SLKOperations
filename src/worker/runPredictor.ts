@@ -151,34 +151,37 @@ runPredictor.get('/wires', async (c) => {
 });
 
 // ---- defaults ---------------------------------------------------------------------------------------------------------
-// What new predictions start with: a person's own, then the country's. Anyone with the Utilities right can set either
-// (the owner's decision, 6z.82); a change for everyone is in the audit trail.
+// What a job's first prediction starts with: the country's defaults, set by an admin, else the app's own (6z.83). What is
+// changed after that stays with the job: its next prediction starts from its last one, and no other job is touched.
 
-const defaultsFor = async (env: Env, u: AuthedUser, country: string | undefined) => {
-  const { results } = await env.DB.prepare('SELECT id, data FROM run_defaults WHERE id IN (?, ?)').bind(`user:${u.username}`, `country:${country ?? ''}`).all<{ id: string; data: string }>();
-  const at = (id: string) => parse<Record<string, unknown>>(results.find((r) => r.id === id)?.data ?? null);
-  return { mine: at(`user:${u.username}`), everyone: at(`country:${country ?? ''}`) };
+const countryDefaults = async (env: Env, country: string) => parse<Record<string, unknown>>((await env.DB.prepare('SELECT data FROM run_defaults WHERE id = ?').bind(`country:${country}`).first<{ data: string }>())?.data ?? null);
+/** The settings of the job's last prediction, when it has one. */
+const jobSettings = async (env: Env, jobId: string) => {
+  const r = await env.DB.prepare('SELECT data FROM run_predictions WHERE job_id = ? ORDER BY updated_at DESC LIMIT 1').bind(jobId).first<{ data: string }>(), c = r ? cleanRun(parse(r.data)) : null;
+  return c && 'data' in c ? pickDefaults(c.data) : null;
 };
-const defaultsId = (u: AuthedUser, scopeName: unknown, country: string | undefined) => (scopeName === 'mine' ? `user:${u.username}` : scopeName === 'everyone' && country ? `country:${country}` : null);
 runPredictor.get('/defaults', async (c) => {
-  const u = c.get('user'), country = newCountry(u, c.req.header('X-SLK-Country'));
-  return c.json({ ...(await defaultsFor(c.env, u, country)), country: country ?? null });
+  const u = c.get('user'), country = newCountry(u, c.req.query('country') ?? c.req.header('X-SLK-Country'));
+  return c.json({ defaults: country ? await countryDefaults(c.env, country) : null, country: country ?? null, canSet: u.role === 'admin' });
 });
 runPredictor.put('/defaults', async (c) => {
-  const u = c.get('user'), b = await readBody(c), country = newCountry(u, c.req.header('X-SLK-Country')), id = defaultsId(u, b?.scope, country);
-  if (!b || !id) return c.json({ error: 'Choose whose defaults to save' }, 400);
-  if (b.data === null) {   // removed: an edit, so the right to delete is not needed
-    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_defaults WHERE id = ?').bind(id), audit(c.env, u, 'delete', 'run_defaults', id, 'Run Predictor: defaults removed')]);
+  const u = c.get('user'), b = await readBody(c), country = text(b?.country, 60);
+  if (u.role !== 'admin') return c.json({ error: 'Only an admin can set the defaults of a country' }, 403);
+  if (!b || !u.countries.includes(country)) return c.json({ error: 'Choose the country' }, 400);
+  const id = `country:${country}`;
+  if (b.data === null) {
+    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_defaults WHERE id = ?').bind(id), audit(c.env, u, 'delete', 'run_defaults', id, `Run Predictor: the defaults of ${country} removed`)]);
     return c.json({ ok: true });
   }
   // read through a prediction, so only known figures in range are kept
   const d = pickDefaults(applyDefaults(emptyRun(), b.data));
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO run_defaults (id, data, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated_by = excluded.updated_by, updated_at = excluded.updated_at').bind(id, JSON.stringify(d), u.username, now()),
-    audit(c.env, u, 'edit', 'run_defaults', id, b.scope === 'mine' ? 'Run Predictor: own defaults saved' : `Run Predictor: defaults for everyone in ${country} saved (friction ${d.friction.wire} in, ${d.friction.wire_out} out)`),
+    audit(c.env, u, 'edit', 'run_defaults', id, `Run Predictor: the defaults of ${country} saved (friction ${d.friction.wire} in, ${d.friction.wire_out} out)`),
   ]);
   return c.json({ ok: true });
 });
+
 // ---- predictions ----------------------------------------------------------------------------------------------------
 
 interface RunRow { id: string; country: string; name: string; job_id: string | null; data: string; result: string | null; engine_version: string | null; created_by: string; created_at: string; updated_by: string; updated_at: string }
@@ -205,8 +208,8 @@ runPredictor.post('/', async (c) => {
     data = r.data; country = r.job.country;
   }
   if (!country) return c.json({ error: 'Your account has no country' }, 403);
-  const def = await defaultsFor(c.env, u, country);
-  if (def.mine ?? def.everyone) data = applyDefaults(data, def.mine ?? def.everyone);
+  const start = (data.job_id ? await jobSettings(c.env, data.job_id) : null) ?? (await countryDefaults(c.env, country));
+  if (start) data = applyDefaults(data, start);
   const id = crypto.randomUUID(), name = text(b.name) || [data.facts.well || 'Run prediction', data.facts.drss_no, data.run_no ? `Run ${data.run_no}` : ''].filter(Boolean).join(' ') || 'Run prediction';
   const a = predict(data);
   await c.env.DB.batch([

@@ -103,7 +103,7 @@ function StartDialog({ onClose, onStarted }: { onClose: () => void; onStarted: (
 
 // ---- one prediction
 
-interface RunReply { id: string; name: string; job_id: string | null; data: RunData; updated_at: string; canEdit: boolean }
+interface RunReply { id: string; name: string; country: string; job_id: string | null; data: RunData; updated_at: string; canEdit: boolean }
 export function RunEditor() {
   const { id = '' } = useParams();
   const q = useQuery({ queryKey: ['run-prediction', id], queryFn: () => api<RunReply>(`/run-predictor/${id}`), gcTime: 0, refetchOnWindowFocus: false });
@@ -254,7 +254,7 @@ function Editor({ run }: { run: RunReply }) {
         <p className="mb-3 text-xs text-text-muted">This is the prediction’s own copy. Changing it here does not change Well Data.</p>
         <WellForm well={d.well} canEdit={canEdit} onChange={(well: WellData) => set({ well, well_source: well.survey === d.well.survey ? d.well_source : '', well_id: well.survey === d.well.survey ? d.well_id : null })} /></Dialog>}
       {open === 'more' && <MoreInputs d={d} set={set} canEdit={canEdit} onClose={() => setOpen('')} />}
-      {open === 'defaults' && <DefaultsDialog d={d} set={set} canEdit={canEdit} onClose={() => setOpen('')} />}
+      {open === 'defaults' && <DefaultsDialog d={d} set={set} canEdit={canEdit} country={run.country} onClose={() => setOpen('')} />}
       {open === 'profile' && <Dialog title="Conditions by depth" onClose={() => setOpen('')} size="xl"><ProfileForm rows={d.op.profile} canEdit={canEdit} start={d} onChange={(profile) => set({ op: { ...d.op, profile } })} /></Dialog>}
       {open === 'report' && <ReportDialog empty={emptyParts(d)} onClose={() => setOpen('')} onMake={async (parts) => { await makePdf(parts); setOpen(''); }} />}
       {open === 'job' && <Dialog title="Details" onClose={() => setOpen('')}><div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

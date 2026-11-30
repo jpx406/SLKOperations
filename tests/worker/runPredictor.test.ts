@@ -2,13 +2,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { COUNTRY, call, rows, run, signIn, startApp, type TestApp } from './helpers';
 
 let t: TestApp;
-let sup: string, viewer: string, abroad: string;
+let sup: string, viewer: string, abroad: string, boss: string;
 const survey = [{ md_ft: 0, inc_deg: 0, azi_deg: 0 }, { md_ft: 9000, inc_deg: 20, azi_deg: 10 }];
 const well = { depth_ref: 'bottom', survey, geometry: [], fluids: [] };
 
 beforeAll(async () => {
   t = await startApp();
   sup = await signIn(t, 'sup1', { role: 'slickline_supervisor', fullName: 'Sup One' });
+  boss = await signIn(t, 'boss1', { role: 'admin' });
   viewer = await signIn(t, 'view1', { role: 'viewer' });
   abroad = await signIn(t, 'sup2', { role: 'slickline_supervisor', countries: ['Bahrain'] });
   await run(t, `INSERT INTO jobs (id, country, drss_no, ticket_no, well, field, siwhp_psi, target_depth_ft, wire_serial_number, min_restriction_in, created_by) VALUES ('j1', ?, 'DR-77', 'T-1', 'HWYH-1', 'HWYH', 800, 8500, 'W-9', 2.3, 'sup1')`, COUNTRY);
@@ -84,26 +85,35 @@ describe('predictions', () => {
 });
 
 describe('defaults', () => {
-  const put = (cookie: string, scope: string, data: unknown) => call(t, 'PUT', '/run-predictor/defaults', { cookie, body: { scope, data } });
-  it('a person’s own come before everyone’s, for new predictions only', async () => {
-    const mk = async () => ((await call(t, 'GET', `/run-predictor/${(await call(t, 'POST', '/run-predictor', { cookie: sup, body: { name: 'D' } })).json.id}`, { cookie: sup })).json as unknown as Saved).data as unknown as { op: { sbf_rih_lb: number; ecc: number }; friction: { wire: number } };
-    expect((await mk()).op.sbf_rih_lb).toBe(44);
-    expect((await put(sup, 'everyone', { op: { sbf_rih_lb: 60, siwhp_psi: 9999 }, friction: { wire: 0.2 } })).status).toBe(200);
-    expect(await mk()).toMatchObject({ op: { sbf_rih_lb: 60, siwhp_psi: null }, friction: { wire: 0.2 } });
-    expect((await put(sup, 'mine', { op: { sbf_rih_lb: 70, ecc: 5 } })).status).toBe(200);
-    expect((await mk()).op).toMatchObject({ sbf_rih_lb: 70, ecc: 1 });
-    expect((await call(t, 'GET', '/run-predictor/defaults', { cookie: sup })).json).toMatchObject({ mine: { op: { sbf_rih_lb: 70 } }, everyone: { op: { sbf_rih_lb: 60 } } });
-    expect((await put(sup, 'mine', null)).status).toBe(200);
-    expect((await mk()).op.sbf_rih_lb).toBe(60);
-    expect((await put(sup, 'everyone', null)).status).toBe(200);
-    expect((await mk()).op.sbf_rih_lb).toBe(44);
-    expect(JSON.stringify(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'run_defaults'`))).toContain('for everyone in');
+  type Data = { op: { sbf_rih_lb: number; ecc: number; siwhp_psi: number | null }; friction: { wire: number } };
+  const put = (cookie: string, data: unknown, country: string = COUNTRY) => call(t, 'PUT', '/run-predictor/defaults', { cookie, body: { country, data } });
+  const read = async (id: string) => ((await call(t, 'GET', `/run-predictor/${id}`, { cookie: sup })).json as unknown as { data: Data; updated_at: string });
+  const make = async (body: object = { name: 'D' }) => { const id = (await call(t, 'POST', '/run-predictor', { cookie: sup, body })).json.id as string; return { id, ...(await read(id)) }; };
+  it('of the country are set by an admin only, and new predictions start with them', async () => {
+    expect((await make()).data.op.sbf_rih_lb).toBe(44);
+    expect((await put(sup, { op: { sbf_rih_lb: 60 } })).status).toBe(403); expect((await put(viewer, {})).status).toBe(403);
+    expect((await put(boss, { op: { sbf_rih_lb: 60, siwhp_psi: 9999, ecc: 5 }, friction: { wire: 0.2 } })).status).toBe(200);
+    expect((await put(boss, {}, 'Nowhere')).status).toBe(400);
+    expect((await make()).data).toMatchObject({ op: { sbf_rih_lb: 60, siwhp_psi: null, ecc: 1 }, friction: { wire: 0.2 } });
+    expect((await call(t, 'GET', '/run-predictor/defaults', { cookie: sup })).json).toMatchObject({ defaults: { op: { sbf_rih_lb: 60 } }, country: COUNTRY, canSet: false });
+    expect((await call(t, 'GET', `/run-predictor/defaults?country=${COUNTRY}`, { cookie: abroad })).json).toMatchObject({ defaults: null });
   });
-  it('need the Utilities right, and are kept to the country', async () => {
-    expect((await put(viewer, 'mine', {})).status).toBe(403); expect((await put(sup, 'nobody', {})).status).toBe(400);
-    await put(sup, 'everyone', { op: { sbf_rih_lb: 61 } });
-    expect((await call(t, 'GET', '/run-predictor/defaults', { cookie: abroad })).json).toMatchObject({ everyone: null });
-    await put(sup, 'everyone', null);
+  it('changed on a job stay with that job, and with no other', async () => {
+    await run(t, `INSERT INTO jobs (id, country, drss_no, well, created_by) VALUES ('j-d1', ?, 'j-d1', 'HWYH-1', 'sup1')`, COUNTRY);
+    await run(t, `INSERT INTO jobs (id, country, drss_no, well, created_by) VALUES ('j-d2', ?, 'j-d2', 'HWYH-1', 'sup1')`, COUNTRY);
+    const one = await make({ job_id: 'j-d1' }); expect(one.data).toMatchObject({ op: { sbf_rih_lb: 60 }, friction: { wire: 0.2 } });
+    await call(t, 'PUT', `/run-predictor/${one.id}`, { cookie: sup, body: { data: { ...one.data, op: { ...one.data.op, sbf_rih_lb: 85 }, friction: { ...one.data.friction, wire: 0.33 } } } });
+    expect((await make({ job_id: 'j-d1' })).data).toMatchObject({ op: { sbf_rih_lb: 85 }, friction: { wire: 0.33 } });      // the same job
+    expect((await make({ job_id: 'j-d2' })).data).toMatchObject({ op: { sbf_rih_lb: 60 }, friction: { wire: 0.2 } });       // another job
+    expect((await make()).data).toMatchObject({ op: { sbf_rih_lb: 60 } });
+  });
+  it('new defaults change no prediction already made, and go back to the app’s own when removed', async () => {
+    const kept = await make();
+    await put(boss, { op: { sbf_rih_lb: 70 } }); expect((await read(kept.id)).data.op.sbf_rih_lb).toBe(60);
+    await run(t, `INSERT INTO run_defaults (id, data, updated_by) VALUES ('user:sup1', '{"op":{"sbf_rih_lb":99}}', 'sup1')`);   // a person's own from 6z.82: not used any more
+    expect((await make()).data.op.sbf_rih_lb).toBe(70);
+    expect((await put(boss, null)).status).toBe(200); expect((await make()).data.op.sbf_rih_lb).toBe(44);
+    expect(JSON.stringify(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'run_defaults'`))).toContain(`the defaults of ${COUNTRY} saved`);
   });
 });
 
