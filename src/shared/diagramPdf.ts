@@ -1,4 +1,4 @@
-// The Rig Up Diagram (QAF14009) and Slickline String Diagram (QAF14010 Rev 2) as a one-page A4 PDF, in one of two
+// The Rig Up Diagram (QAF14009) and Tool String Diagram (QAF14010 Rev 2) as a one-page A4 PDF, in one of two
 // layouts the owner approved on 2026-11-09 (design/diagram-mockups):
 //   'sheet': engineering drawing sheet. Frame with zones, title block with sign-off, parts list, key data, checks,
 //            revision line, and the schematic with a running-length scale and numbered balloons.
@@ -190,7 +190,7 @@ function engineeringSheet(doc: PdfDoc, p: DiagramPdfInput) {
   doc.jpeg(LOGO, x0 + (logoW - lw) / 2, rowTop(3) + (rH[0] + rH[1] + rH[2] - lh) / 2, lw, lh);
   const cx = (k: number) => x0 + logoW + k * (lab + val); // start of label k (0..2)
   // row 1: title over the first two pairs, then Form
-  doc.text(x0 + logoW + 6, rowTop(1) + 8, (rig ? 'RIG UP DIAGRAM · PRESSURE CONTROL' : `SLICKLINE STRING DIAGRAM · BHA · RUN ${p.run_no}`), { size: 11.5, bold: true, color: INK });
+  doc.text(x0 + logoW + 6, rowTop(1) + 8, (rig ? 'RIG UP DIAGRAM · PRESSURE CONTROL' : `TOOL STRING DIAGRAM · RUN ${p.run_no}`), { size: 11.5, bold: true, color: INK });
   doc.stroke(cx(2), rowTop(0), cx(2), rowTop(1), INK, 0.5);
   const pair = (k: number, row: number, label: string, value: string, bold = false) => {
     const yTop = rowTop(row), yBot = rowTop(row + 1);
@@ -327,7 +327,7 @@ function dataSheet(doc: PdfDoc, p: DiagramPdfInput) {
   // header
   const lh = 32, lw = lh * (LOGO.width / LOGO.height);
   doc.jpeg(LOGO, L, T - lh, lw, lh);
-  doc.text(L + lw + 12, T - 16, rig ? 'Rig Up Diagram' : `Slickline String Diagram · Run ${p.run_no}`, { size: 18, bold: true, color: INK });
+  doc.text(L + lw + 12, T - 16, rig ? 'Rig Up Diagram' : `Tool String Diagram · Run ${p.run_no}`, { size: 18, bold: true, color: INK });
   doc.text(L + lw + 12, T - 29, [p.job.client, p.job.well, [p.job.field, p.job.rig].filter(Boolean).join(' / '), p.job.date].filter(Boolean).join(' · '), { size: 8, color: MUTED });
   const code = rig ? form.code : `${form.code} Rev 2`;
   doc.text(R - textWidth(code, 10, true), T - 9, code, { size: 10, bold: true, color: INK });

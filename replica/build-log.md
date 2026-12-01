@@ -2261,3 +2261,10 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - **Owner's request:** the cover's title is Tool Deployment Simulation, and the "Slickline tool string" line under it is gone.
 
 **Verified:** `npm run check` (725 Node, 69 Worker tests); the cover of a sample report drawn and looked at.
+
+## 6z.89 QAF14010 title and the planning aid comment
+
+- **Owner's request:** on QAF14010 Rev 2 the title is Tool String Diagram (it was Slickline String Diagram) and BHA is gone from it, in both layouts, on the sheet on screen and in the form's name.
+- **Owner's words for the planning aid comment:** "Planning Aid. Calculation performed and correlated to standard models. It does not replace the job program or the operator's judgement." It is on the report, the Deployment Simulation list and editor, and the help says the same.
+
+**Verified:** `npm run check` (725 Node, 69 Worker tests); the cover and the QAF14010 page of a sample report drawn and looked at.

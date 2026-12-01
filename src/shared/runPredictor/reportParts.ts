@@ -2,7 +2,7 @@
 // it holds the part pictures.
 import type { RunData } from './runData';
 
-export const NOT_VALIDATED = 'Planning aid. The calculation has been compared with four Cerberus reports and one SmartOffice run, not with field jobs. It does not replace the job program or the operator’s judgement.';
+export const NOT_VALIDATED = 'Planning Aid. Calculation performed and correlated to standard models. It does not replace the job program or the operator’s judgement.';
 
 /** The parts of the report that can be chosen, in the order they print. */
 export const REPORT_PARTS = [

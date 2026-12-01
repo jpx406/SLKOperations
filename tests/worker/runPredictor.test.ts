@@ -65,7 +65,7 @@ describe('predictions', () => {
     const r = await call(t, 'POST', `/run-predictor/${id}/report`, { cookie: viewer, body: { parts: ['string_drawing', 'special', 'nonsense'] } });
     expect(r.status).toBe(200);
     expect(String(r.json).startsWith('%PDF')).toBe(true);
-    expect(String(r.json)).toContain('SLICKLINE STRING DIAGRAM'); expect(String(r.json)).toContain('Stem run 2'); expect(String(r.json)).toContain('Least string to run in'); expect(String(r.json)).not.toContain('Wire tension at surface');
+    expect(String(r.json)).toContain('TOOL STRING DIAGRAM'); expect(String(r.json)).toContain('Stem run 2'); expect(String(r.json)).toContain('Least string to run in'); expect(String(r.json)).not.toContain('Wire tension at surface');
     expect((await call(t, 'POST', `/run-predictor/${id}/report`, { cookie: abroad, body: {} })).status).toBe(404);
   });
   it('are kept to the country, and to the Utilities rights', async () => {

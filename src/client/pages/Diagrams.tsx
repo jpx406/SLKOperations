@@ -550,7 +550,7 @@ export function Sheet({ kind, run, rows, sel, unit, job, rev, diagram, canEdit, 
             <div className="grid grid-cols-[6rem_repeat(3,minmax(0,1fr))]">
               <div className="row-span-3 grid place-items-center border-[#15191e] p-1.5"><img src="/brand/nesr-dark-160.png" alt="NESR" className="h-9 w-auto" /></div>
               <div className="col-span-2 flex items-center border-l border-[#15191e] px-2 py-1.5 font-display text-[0.95rem] font-extrabold tracking-wide uppercase">
-                {rig ? 'Rig up diagram · pressure control' : `Slickline string diagram · BHA · Run ${run}`}
+                {rig ? 'Rig up diagram · pressure control' : `Tool string diagram · Run ${run}`}
               </div>
               {fact('Form', `${FORM[kind].code}${rig ? '' : ' Rev 2'}`, true)}
               {fact('Client', job.client || 'Saudi Aramco')}{fact('Well', job.well)}{fact('Diagram rev', String(rev), true)}

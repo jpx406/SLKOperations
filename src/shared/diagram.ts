@@ -1,4 +1,4 @@
-// Rig Up Diagram (QAF14009) and Slickline String Diagram (QAF14010): the parts catalogue, the rows of a job's diagrams,
+// Rig Up Diagram (QAF14009) and Tool String Diagram (QAF14010): the parts catalogue, the rows of a job's diagrams,
 // their totals and checks, the revision rule and the part drawings. Shared by the API, the editor and the PDF.
 // Owner decisions 2026-11-04: one rig up per job and one tool string per run; the job's SDM reviews; the barrier
 // table (Pressure Standard §9.2.8) is not applied; the catalogue is kept here, seeded from the catalogues; each
@@ -303,7 +303,7 @@ export const SHEET_STYLES: Record<SheetStyle, string> = { sheet: 'Engineering sh
 
 export const FORM = {
   rigup: { code: 'QAF14009', title: 'Rig Up Diagram' },
-  toolstring: { code: 'QAF14010', title: 'Slickline String Diagram' },
+  toolstring: { code: 'QAF14010', title: 'Tool String Diagram' },
 } as const;
 
 // ---- drawings ----
