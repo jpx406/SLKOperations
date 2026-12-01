@@ -1,5 +1,5 @@
 /**
- * Run Predictor engine: wire tension running in and pulling out, from the well survey, the wire and the tool string.
+ * Deployment Simulation engine: wire tension running in and pulling out, from the well survey, the wire and the tool string.
  * Pure TypeScript, no DOM, runs in the Worker or the browser.
  *
  * Model (6z.81): soft string, integrated from the tool up to surface.

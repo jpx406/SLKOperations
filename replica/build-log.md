@@ -2241,3 +2241,11 @@ Against the four reports: ABQQ and both HZEM as before or closer by about 1 lb o
 Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sources`, never committed): scale 0.87 (0.84 to 0.93), friction out 0.23 (0.17 to 0.28, Cerberus used 0.25), straight hole 121 to 310 lb off down to 23 to 71. Predicted from the others, 9 of 10 runs were closer than the plan, 7 of 10 came out under the highest weight read, by up to 278 lb, so the plan stays for the limits.
 
 **Verified:** `npm run check` (725 Node, 69 Worker tests); 15 real Benchmark files and 40 Lineminder files read; in the preview: two Benchmark files joined, runs found, a pump log laid on them, fit, apply, back, keep, learned, the default asked before it is set; 1440 and 390 px, no console errors, no sideways scroll; the report's text read. **Not verified:** friction in and drag on a real pump log (none matches a winch log here), a real Lineminder run with its tool string, a metric Benchmark log (none here), the look of the report page.
+
+## 6z.86 Deployment Simulation: the new name, and the report's head
+
+- **Owner's request:** Run Predictor is called Deployment Simulation in the menu and everywhere else, and the report's foot moves to the top, with the mark on the left, in place of NESR Slickline.
+- **Report:** every page has the mark, Deployment Simulation, "NESR Operation Hub - Tool Deployment Simulation", the engine, the project and when it was prepared at the top. The NESR Slickline line and the NESR logo that were there are gone. The tool string sheet keeps its own QAF14010 head.
+- **Names:** menu, page, dialogs, messages, help, rights, audit and the PDF's file name; a prediction is now a simulation. The page moved to `/utilities/deployment-simulation` and the old addresses lead there. The API, the tables and the source files keep their names; audit lines already written are as they were.
+
+**Verified:** `npm run check` (725 Node, 69 Worker tests); in the preview, the list and an editor from an old address, at 1280 px (list) and 390 px, no console errors and no sideways scroll; two pages of a sample report drawn and looked at.

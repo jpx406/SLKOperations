@@ -58,7 +58,7 @@ describe('the answer', () => {
   });
 });
 
-describe('what stops a prediction', () => {
+describe('what stops a simulation', () => {
   it('never counts a missing weight as zero', () => {
     const d = base({ tools: [toTool({ name: 'Jar', length_ft: 5, od_in: 1.5, weight_lb: null })] });
     expect(missingInputs(d).join()).toMatch(/weight of Jar/);
@@ -154,7 +154,7 @@ describe('the parts of the report', () => {
   });
   it('always has the cover, with every stop, the logo and the notice, with nothing chosen', () => {
     expect(a.warnings.some((w) => w.level === 'danger')).toBe(true);
-    for (const s of [pdf([]), pdf(ALL_PARTS)]) { expect(s).toContain('STOP: '); expect(s).toContain('Highest pull'); expect(s).toContain('(RUN PREDICTION)'); expect(s).toContain('Stop: with these inputs'); for (const c of a.status!.checks) if (c.level === 'red') expect(s).toContain(`(${c.code} `); expect(s.split('/Im1 Do').length).toBeGreaterThan(1); expect(s).toContain('Planning aid'); expect(s).toContain('Assumed: '); expect(s).not.toMatch(/NaN|undefined|Infinity/); }
+    for (const s of [pdf([]), pdf(ALL_PARTS)]) { expect(s).toContain('STOP: '); expect(s).toContain('Highest pull'); expect(s).toContain('(DEPLOYMENT SIMULATION)'); expect(s).toContain('Stop: with these inputs'); for (const c of a.status!.checks) if (c.level === 'red') expect(s).toContain(`(${c.code} `); expect(s.split('/Im1 Do').length).toBeGreaterThan(1); expect(s).toContain('Planning aid'); expect(s).toContain('Assumed: '); expect(s).not.toMatch(/NaN|undefined|Infinity/); }
   });
   it('remembers a choice, leaving out what it does not know', () => {
     expect(readParts(['survey', 'nonsense', 'special'])).toEqual(['special', 'survey']);
@@ -175,7 +175,7 @@ describe('the parts of the report', () => {
     const rows = [toTool({ name: 'Rope socket', length_ft: 0.9, od_in: 1.5, weight_lb: 8 }), toTool({ name: 'Stem 5 ft', kind: 'stem', length_ft: 5, od_in: 1.5, weight_lb: 47, top_conn: '15/16"-10', bottom_conn: '15/16"-10', fn_in: 1.375 })];
     const d = { ...full, tools: rows, run_no: 2 }, s = new TextDecoder('latin1').decode(runPdf({ name: 'T', data: d, answer: predict(d), special: null, saved: '', savedAt: '2026-11-29T10:00:00Z', by: '', parts: ['string_drawing'] }));
     const alone = new TextDecoder('latin1').decode(diagramPdf({ style: 'sheet', kind: 'toolstring', run_no: 2, rev: 0, status: 'draft', rows, checks: diagramChecks('toolstring', null, [rows], { mpwhp_psi: 15000, h2s_ppm: null, min_id_in: 6.1, wire_in: 0.125 }), job: { client: '', well: null, field: null, rig: null, unit_number: null, date: null, ticket_no: null, drss_no: null }, facts: { siwhp_psi: 15000, h2s_ppm: null, min_restriction_in: 6.1, wire_in: 0.125, md_ft: 10000, tvd_ft: null }, prepared: null, verified: null, reviewed: null }));
-    const draw = (x: string) => { const pages = x.split('\nstream\n').slice(1).map((q) => q.split('\nendstream')[0]).filter((q) => q.includes('SLICKLINE STRING DIAGRAM')); expect(pages).toHaveLength(1); return pages[0].split('\n').filter((l) => !/Page \d|QAF14010 Rev 2 |Run prediction/.test(l)).join('\n').replace(/\(Run prediction[^]*$/, ''); };
+    const draw = (x: string) => { const pages = x.split('\nstream\n').slice(1).map((q) => q.split('\nendstream')[0]).filter((q) => q.includes('SLICKLINE STRING DIAGRAM')); expect(pages).toHaveLength(1); return pages[0].split('\n').filter((l) => !/Page \d|QAF14010 Rev 2 |Deployment Simulation/.test(l)).join('\n').replace(/\(Deployment Simulation[^]*$/, ''); };
     expect(draw(s)).toContain('RUN 2');
     // line for line the same sheet, but for the footer
     const cut = (x: string) => draw(x).split('\n').filter((l) => !/ 24\.00 Td| 24 Td| 34 m/.test(l));
@@ -191,7 +191,7 @@ describe('the parts of the report', () => {
 it('makes the PDF', () => {
   const d = base(), bytes = runPdf({ name: 'Test', data: d, answer: predict(d), special: null, saved: 'now', savedAt: '2026-11-29T10:00:00Z', by: 'Me' }), s = new TextDecoder('latin1').decode(bytes);
   expect(s.startsWith('%PDF')).toBe(true);
-  expect(s).toContain('Planning aid');
+  expect(s).toContain('NESR Operation Hub - Tool Deployment Simulation, engine'); expect(s).toContain('Planning aid'); expect(s).not.toMatch(/NESR Slickline|SLK Operations Hub|[Pp]rediction/);
   expect(s).not.toMatch(/NaN|undefined/);
 });
 
@@ -217,7 +217,7 @@ describe('the checks and the winch notes', () => {
     const d = base({ op: { ...base().op, wp_low_lb: 2000, wp_high_lb: 2600 } });
     expect(code(d, 'WP2').level).toBe('red'); expect(code(d, 'WP2').text[0]).toMatch(/111\.\d %/);
   });
-  it('read back a prediction kept before, with one friction for both ways', () => {
+  it('read back a simulation kept before, with one friction for both ways', () => {
     const old = JSON.parse(JSON.stringify(base())); old.friction = { wire: 0.2, tools: 0.15, factor: 1 }; for (const key of ['speed_rih_fpm', 'profile', 'visc_cp', 'temp_surface_f']) delete old.op[key];
     const d = (cleanRun(old) as { data: RunData }).data;
     expect(d.friction).toEqual({ wire: 0.2, wire_out: 0.2, tools: 0.15, tools_out: 0.15, factor: 1 }); expect(d.op).toMatchObject({ speed_rih_fpm: 100, profile: [], visc_cp: 1, temp_surface_f: null });

@@ -1,5 +1,5 @@
 // Cerberus portable jobs, .zcz (6z.84): XML around a base64 zip that holds JSON, one file for each fluid, tool string, well,
-// line and job. Reads a wireline job into a prediction, and writes a prediction as a job. Units in the file: ft, lb, in,
+// line and job. Reads a wireline job into a simulation, and writes a simulation as a job. Units in the file: ft, lb, in,
 // psi, °F, lb/gal, gal/min, ft/min, lb per ft of line, ft of stretch per 1,000 ft per 1,000 lb.
 import { MAX_ROWS } from '../diagram';
 import { zip } from '../xlsx';
@@ -55,7 +55,7 @@ const readWire = (w: Obj): RunWire => {
 };
 function readTools(ts: Obj, notes: string[]): RunTool[] {
   const tools = arr(ts.Tools).sort((a, b) => n0(a.OrderInToolString) - n0(b.OrderInToolString));
-  if (tools.length > MAX_ROWS) throw new Error(`The tool string has ${tools.length} parts: a prediction takes ${MAX_ROWS}`);
+  if (tools.length > MAX_ROWS) throw new Error(`The tool string has ${tools.length} parts: a simulation takes ${MAX_ROWS}`);
   if (ts.HasRoller === true) notes.push('Rollers are not read: type the friction they take off on the part');
   if (ts.HasAdditionNormalForce === true) notes.push('The side force of a part is not read: type it on the part');
   return tools.map((t) => {
@@ -165,7 +165,7 @@ export async function readZcz(bytes: Uint8Array): Promise<ZczRead> {
     const side = O.AdditionalNormalForce_Included === true && O.AdditionalNormalForce_RIH_Included === true;
     op.side_from_ft = side ? n0(O.AdditionalNormalForce_RIH_Top) : null; op.side_to_ft = side ? pos(O.AdditionalNormalForce_RIH_Bottom) : null;
     if (O.UseProjectDefinedCoF === true && num(O.ProjectDefinedCoF_RIH) !== null) { const i = n0(O.ProjectDefinedCoF_RIH), u = n0(O.ProjectDefinedCoF_POOH); part.friction = { wire: i, wire_out: u, tools: i, tools_out: u, factor: 1 }; }
-    for (const [k, t] of [['MicroTortuosity_Included', 'Tortuosity'], ['BuckledProductionTubing_Included', 'Buckled tubing'], ['Agitator_Included', 'The agitator'], ['UseStiffStrModel', 'The stiff string model']] as const) if (O[k] === true) notes.push(`${t} is in the file but not in this predictor`);
+    for (const [k, t] of [['MicroTortuosity_Included', 'Tortuosity'], ['BuckledProductionTubing_Included', 'Buckled tubing'], ['Agitator_Included', 'The agitator'], ['UseStiffStrModel', 'The stiff string model']] as const) if (O[k] === true) notes.push(`${t} is in the file but not in this simulation`);
     if (O.TempCorrection_Included === false) notes.push('The file does not reduce the weak point with heat: here it is reduced when the temperatures are filled in');
     if (arr(obj(F.FieldData).Data).length) notes.push('The field data is not read: use Real weights to open the winch file');
     if (arr(obj(F.Pumpdown).PumpdownRateVsWHPs).length) notes.push('The table of pump rate and wellhead pressure is not read: type it under More inputs');
@@ -183,7 +183,7 @@ export async function readZcz(bytes: Uint8Array): Promise<ZczRead> {
   return { part, notes: [...new Set(notes)], found };
 }
 
-/** A prediction with what the file gave in place. The job it belongs to, and the facts typed already, stay. */
+/** A simulation with what the file gave in place. The job it belongs to, and the facts typed already, stay. */
 export function applyZcz(base: RunData, p: ZczPart, file: string): RunData {
   const facts = { ...base.facts };
   for (const k of ['well', 'field', 'client', 'comments'] as const) if (!facts[k] && p.facts?.[k]) facts[k] = p.facts[k]!;
@@ -210,7 +210,7 @@ const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const plain = (s: string) => s.replace(/[\u0000-\u001f]/g, ' ').trim();
 const OD_TEXT = /^([\d.]+) in(?:, ([\d.]+) lb\/ft)?$/;
 
-/** What stops a file being made, besides what the prediction itself still needs. */
+/** What stops a file being made, besides what the simulation itself still needs. */
 export function zczMissing(d: RunData): string[] {
   const out: string[] = [], noOd = d.tools.filter((t) => !t.od_in).length;
   if (!d.well.geometry.some((g) => g.id_in)) out.push('the casing or tubing ID');
@@ -219,7 +219,7 @@ export function zczMissing(d: RunData): string[] {
   return out;
 }
 
-/** The prediction as a .zcz file, with what could not be put in it. */
+/** The simulation as a .zcz file, with what could not be put in it. */
 export async function writeZcz(d: RunData, o: { name: string; by: string; at?: Date }): Promise<{ bytes: Uint8Array<ArrayBuffer>; notes: string[] }> {
   const miss = zczMissing(d);
   if (miss.length) throw new Error(`The file needs ${miss.join(', ')}`);

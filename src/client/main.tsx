@@ -41,6 +41,11 @@ function MovedTo({ path }: { path: string }) {
   return <Navigate to={`${path}${loc.search}${loc.hash}`} replace />;
 }
 
+/** Deployment Simulation was at /utilities/run-predictor until 6z.86. */
+function MovedRun() {
+  return <MovedTo path={useLocation().pathname.replace('run-predictor', 'deployment-simulation')} />;
+}
+
 const router = createBrowserRouter([
   { path: '/signin', element: <SignIn />, errorElement: <RouteError /> },
   // the phone side of QR sign-in: public, it signs another computer in after Face ID on this phone
@@ -101,8 +106,11 @@ const router = createBrowserRouter([
       // Utilities (6z.47): the tools on their own, as projects
       { path: 'utilities/lessons', ...page(() => import('./pages/Lessons'), 'LessonList') },
       { path: 'utilities/lessons/:id', ...page(() => import('./pages/Lessons'), 'LessonEditor') },
-      { path: 'utilities/run-predictor', ...page(() => import('./pages/RunPredictor'), 'RunList') },
-      { path: 'utilities/run-predictor/:id', ...page(() => import('./pages/RunPredictor'), 'RunEditor') },
+      { path: 'utilities/deployment-simulation', ...page(() => import('./pages/RunPredictor'), 'RunList') },
+      { path: 'utilities/deployment-simulation/:id', ...page(() => import('./pages/RunPredictor'), 'RunEditor') },
+      // the old name's addresses, kept for bookmarks
+      { path: 'utilities/run-predictor', element: <MovedTo path="/utilities/deployment-simulation" /> },
+      { path: 'utilities/run-predictor/:id', element: <MovedRun /> },
       { path: 'utilities/wells', ...page(() => import('./pages/WellData'), 'WellList') },
       { path: 'utilities/wells/:id', ...page(() => import('./pages/WellData'), 'WellEditor') },
       { path: 'utilities/:slug', ...page(() => import('./pages/Utilities'), 'UtilityList') },

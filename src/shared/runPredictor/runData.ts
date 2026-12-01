@@ -1,5 +1,5 @@
-// A run prediction as the app keeps it (6z.78): units of the app (ft, lb, in, pcf, psi), turned into the engine's metric
-// input here, with the checks around it. A prediction keeps its own copy of the well, wire and string, so a later change
+// A deployment simulation as the app keeps it (6z.78): units of the app (ft, lb, in, pcf, psi), turned into the engine's metric
+// input here, with the checks around it. A simulation keeps its own copy of the well, wire and string, so a later change
 // to any of them does not change what was predicted.
 import { MAX_ROWS, PART_KINDS, type PartKind, type Row } from '../diagram';
 import { calculate, defaultOperationInputs, displacedKg, solver, specialCalc } from './engine';
@@ -35,7 +35,7 @@ const KIND_WORDS: [RegExp, PartKind][] = [[/rope ?socket|cable ?head/i, 'rope_so
 /** The part type of a name, for strings kept before they were diagram rows. */
 export const kindOfName = (name: string): PartKind => KIND_WORDS.find(([re]) => re.test(name))?.[1] ?? 'service_tool';
 const given = (k: string, v: unknown, hi: number) => { const n = between(v, 0, hi); return n ? { [k]: n } : {}; };
-/** A string part read back, from a diagram row, a Preparation toolstring part or an older prediction. */
+/** A string part read back, from a diagram row, a Preparation toolstring part or an older simulation. */
 export function toTool(v: unknown): RunTool {
   const t = obj(v), name = str(t.name, 80) || str(t.component, 80) || 'Part', k = t.kind as PartKind;
   return {
@@ -163,7 +163,7 @@ export function cleanRun(v: unknown): { data: RunData } | { error: string } {
   profile.sort((a, b) => (a.dir === b.dir ? a.to_ft - b.to_ft : a.dir === 'in' ? -1 : 1));
   const out = o.fluids_out === undefined || o.fluids_out === null ? null : cleanFluids(o.fluids_out);
   if (out && 'error' in out) return { error: out.error.replace('Fluids', 'Fluids pulling out') };
-  // one run only, in `field`, in a prediction kept before 6z.85
+  // one run only, in `field`, in a simulation kept before 6z.85
   let room = MAX_FIELD_POINTS;
   const real = (o.real === undefined && o.field ? [o.field] : arr(o.real)).slice(0, MAX_FIELD_RUNS).flatMap((r0): FieldRun[] => {
     const r = obj(r0), points = arr(r.points).slice(0, Math.min(1200, room)).flatMap((p0): FieldPoint[] => {
@@ -195,7 +195,7 @@ export function cleanRun(v: unknown): { data: RunData } | { error: string } {
       wp_factor_pct: n('wp_factor_pct', 10, 100), crush_threshold_pct: n('crush_threshold_pct', 0, 100), crush_caution: n('crush_caution', 1, 20), crush_warning: n('crush_warning', 1, 20), slack_lb: n('slack_lb', 0, 2000), ecc: n('ecc', 0, 1), rough_in: n('rough_in', 0, 0.1),
       force_in_lb: n('force_in_lb', -20000, 20000), force_out_lb: n('force_out_lb', -20000, 20000), stretch: op.stretch === 'effective' ? 'effective' : 'true', gas: op.gas === true, top_ft: nn('top_ft', 0, 60000), step_ft: nn('step_ft', 5, 1000), fine_from_ft: nn('fine_from_ft', 0, 60000), fine_to_ft: nn('fine_to_ft', 0, 60000), fine_step_ft: nn('fine_step_ft', 1, 500),
       side_from_ft: nn('side_from_ft', 0, 60000), side_to_ft: nn('side_to_ft', 0, 60000), max_speed_fpm: n('max_speed_fpm', 10, 2000), pump, wps_normal_pct: n('wps_normal_pct', 5, 100), wps_break_pct: n('wps_break_pct', 5, 100), read_lb: nn('read_lb', -5000, 50000), read_dir: op.read_dir === 'in' ? 'in' : 'out', read_ft: nn('read_ft', 1, 60000) },
-    // one friction for both ways in a prediction kept before 6z.81
+    // one friction for both ways in a simulation kept before 6z.81
     friction: { wire: wIn, wire_out: or(between(fr.wire_out, 0, 1), fr.wire === undefined ? D.friction.wire_out : wIn), tools: tIn, tools_out: or(between(fr.tools_out, 0, 1), fr.tools === undefined ? D.friction.tools_out : tIn), factor: or(between(fr.factor, 0.1, 5), 1), ...(sections.length ? { sections } : {}) },
     ...(out ? { fluids_out: out.fluids } : {}), ...(real.length ? { real } : {}), ...(planned ? { planned } : {}), ...(sens ? { sens } : {}),
   } };
@@ -243,7 +243,7 @@ export function wireDefaults(w: RunWire): { weight_lb_kft: number | null; stretc
 export const workingLimitLb = (w: RunWire) => (w.mbl_lb ? (w.mbl_lb * w.limit_pct) / 100 : null);
 
 /* ------------------------------------------------------------------ the engine's input */
-/** What stops a prediction: without these the numbers would be wrong, not just rough. */
+/** What stops a simulation: without these the numbers would be wrong, not just rough. */
 export function missingInputs(d: RunData): string[] {
   const out: string[] = [];
   if (d.well.survey.length < 2) out.push('The well survey (at least two stations)');
@@ -379,7 +379,7 @@ export function predict(d: RunData): RunAnswer {
 }
 /** What stands now, kept as the plan before values from real runs go in. A plan already kept stays. */
 export const planOf = (d: RunData, from: string): RunPlanned => d.planned ? { ...d.planned, from } : { friction: d.friction, sbf_rih_lb: d.op.sbf_rih_lb, sbf_pooh_lb: d.op.sbf_pooh_lb, factors: d.well.fluids.map((f) => f.factor ?? null), own_out: !!d.fluids_out, from };
-/** The prediction as it was planned. */
+/** The simulation as it was planned. */
 export function plannedRun(d: RunData): RunData {
   const p = d.planned;
   if (!p) return d;
@@ -396,14 +396,14 @@ export function pickDefaults(d: RunData): RunDefaults {
   const { wire, wire_out, tools, tools_out } = d.friction;
   return { op: Object.fromEntries(DEFAULT_KEYS.map((k) => [k, d.op[k]])) as Partial<RunOp>, friction: { wire, wire_out, tools, tools_out }, limit_pct: d.wire.limit_pct };
 }
-/** A prediction with the defaults in place; anything unknown or out of range falls back. */
+/** A simulation with the defaults in place; anything unknown or out of range falls back. */
 export function applyDefaults(d: RunData, v: unknown): RunData {
   const o = obj(v), op = obj(o.op), fr = obj(o.friction), keep = Object.fromEntries(DEFAULT_KEYS.filter((k) => op[k] !== undefined && (op[k] !== null || d.op[k] === null)).map((k) => [k, op[k]]));
   const c = cleanRun({ ...d, op: { ...d.op, ...keep }, friction: { ...d.friction, ...Object.fromEntries((['wire', 'wire_out', 'tools', 'tools_out'] as const).filter((k) => num(fr[k]) !== null).map((k) => [k, fr[k]])) }, wire: { ...d.wire, limit_pct: num(o.limit_pct) ?? d.wire.limit_pct } });
   return 'error' in c ? d : c.data;
 }
 export interface RunSpecial { min_string_lb: number | null; string_lb: number; wp_min_lb: number; wp_max_lb: number; wp_ok: boolean }
-/** The least string weight that still runs in, and the weak point window. Slower: 30 predictions. */
+/** The least string weight that still runs in, and the weak point window. Slower: 30 simulations. */
 export function runSpecial(d: RunData, res: RunPredictorResult): RunSpecial {
   const s: SpecialCalc = specialCalc(toEngine(d), res), lb = (k: number) => Math.round(kgToLb(k));
   return { min_string_lb: s.minToolWeight === null ? null : lb(s.minToolWeight), string_lb: lb(s.W0), wp_min_lb: lb(s.wpMin), wp_max_lb: lb(s.wpMax), wp_ok: s.wpOk };

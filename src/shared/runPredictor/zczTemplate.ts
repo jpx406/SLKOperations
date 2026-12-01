@@ -1,5 +1,5 @@
 // The fixed part of a Cerberus .zcz wireline job (6z.84): every field the program writes, with neutral values, worked out
-// from files it exported. zcz.ts puts a prediction in it. No Cerberus text, picture or code is in here.
+// from files it exported. zcz.ts puts a simulation in it. No Cerberus text, picture or code is in here.
 
 export const FORCE_OPTIONS = { ToolYieldSafetyFactor: 0.8, WorkingLimitSafetyFactor: 0.5, WorkingLimitSafetyFactor_StuckTool: 0.65, TractorPullSafetyMargin: 200, RealAxialMonitoring: false, RealAxialForceDistance: 0,
   TubingForceModel: 0, WeakPoint_Included: true, WeakpointType: 1, WeakPointLow: 0, WeakPointHi: 0, TempCorrection_Included: true, WeakPointHighlight_Disabled: true,

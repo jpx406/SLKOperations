@@ -1,4 +1,4 @@
-// The checks of a run prediction (6z.81), in the order of the report: reaching depth, working at depth, tools and wire,
+// The checks of a deployment simulation (6z.81), in the order of the report: reaching depth, working at depth, tools and wire,
 // and pulling the weak point. Each has a code, a colour and what it says. Client safe.
 import { displacedKg, flowThatStops, rowAt, solver, type Solver } from './engine';
 import { jarLoads, toolFit } from './runExtra';

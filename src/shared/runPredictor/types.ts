@@ -1,5 +1,5 @@
 /**
- * Run Predictor — shared types.
+ * Deployment Simulation — shared types.
  * Pure TypeScript, used by the Worker and the browser.
  * Engine units are SI-ish: metres, kilogram-force (kgf), degrees. Hub rows are imperial (ft, lb, in); see adapters.ts.
  */

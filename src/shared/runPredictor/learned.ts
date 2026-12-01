@@ -1,5 +1,5 @@
 // Values learned from real runs (6z.85), kept by line, unit and field. Shown only from three runs up, as a range. They change
-// no prediction by themselves.
+// no simulation by themselves.
 import { spread, type RunFit, type Spread } from './fieldFit';
 import type { RunData, RunWire } from './runData';
 
@@ -20,7 +20,7 @@ export function cleanLearned(v: unknown): LearnedRun[] {
     return Object.values(x).some((n) => n !== null) ? [x] : [];
   });
 }
-/** The drag the prediction has now, which a fit is found on top of. */
+/** The drag the simulation has now, which a fit is found on top of. */
 export const dragOf = (d: RunData) => d.well.fluids[0]?.factor ?? 1;
 /** What a fitted run gives to keep, the drag over all: nothing from one whose straight hole did not fit. */
 export function toLearn(fits: RunFit[], dragNow = 1): LearnedRun[] {
@@ -40,7 +40,7 @@ export function learnedFor(rows: LearnedRow[], d: RunData): LearnedGroup[] {
     ['unit', `This unit: ${unit}`, (r) => is(r, 'unit', unit)],
     ['field', `This field: ${field}`, (r) => is(r, 'field', field)],
   ];
-  // a copied prediction keeps the same runs: they count once
+  // a copied simulation keeps the same runs: they count once
   const once = rows.filter((r, i) => rows.findIndex((q) => JSON.stringify(q.runs) === JSON.stringify(r.runs)) === i), out: LearnedGroup[] = [], seen = new Set<string>();
   for (const [key, label, f] of sets) {
     const rs = once.filter(f), runs = rs.flatMap((r) => r.runs), ids = rs.map((r) => r.id).join();

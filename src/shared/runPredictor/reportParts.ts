@@ -1,4 +1,4 @@
-// The parts of the Run Predictor report that can be chosen. Apart from the PDF (runPdf.ts), which is for the server only:
+// The parts of Deployment Simulation report that can be chosen. Apart from the PDF (runPdf.ts), which is for the server only:
 // it holds the part pictures.
 import type { RunData } from './runData';
 
@@ -49,7 +49,7 @@ export function readParts(v: unknown): ReportPart[] | null {
   if (!Array.isArray(v)) return null;
   return ALL_PARTS.filter((k) => v.includes(k));
 }
-/** The chosen parts this prediction has nothing to print for. */
+/** The chosen parts this simulation has nothing to print for. */
 export function emptyParts(d: RunData): ReportPart[] {
   const o = d.op, out: ReportPart[] = [];
   if (!d.well.geometry.length) out.push('casing');

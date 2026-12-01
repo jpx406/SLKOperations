@@ -8,7 +8,7 @@ import { Catalogue, RowEditor, Sheet, Totals, type JobFacts } from './Diagrams';
 
 /**
  * The diagram editor without a job: the catalogue, the sheet, the part's details and the checks. Used by the Utilities
- * diagrams and by the Run Predictor's tool string (6z.80), so both are built and look the same. The rows are the
+ * diagrams and by Deployment Simulation's tool string (6z.80), so both are built and look the same. The rows are the
  * caller's: every change is handed to onRows.
  */
 export function DiagramWorkspace({ kind, rows, onRows, job, run, rev, canEdit, start, end, side }: {

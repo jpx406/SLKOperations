@@ -21,11 +21,11 @@ import { DefaultsDialog, ExtraTab, MoreInputs, SensitivityTab } from './RunExtra
 import { FieldTab } from './RunField';
 import { NumCell, WellForm, WellPath } from './WellData';
 
-// Run Predictor (6z.78): the wire tension running in and pulling out, worked out in the page as the inputs change and
+// Deployment Simulation (6z.78): the wire tension running in and pulling out, worked out in the page as the inputs change and
 // again on the server when it is saved. It starts from a job (by DRSS) or empty.
 
 const n0 = (n: number) => Math.round(n).toLocaleString('en-US');
-const BASE = '/utilities/run-predictor';
+const BASE = '/utilities/deployment-simulation';
 const btnLink = 'inline-flex h-(--layout-control-sm) items-center gap-1.5 rounded-md border border-border-strong bg-surface-2 px-3 text-xs font-semibold hover:bg-surface-3';
 
 const MAX_ZCZ = 20 * 1024 * 1024;
@@ -61,13 +61,13 @@ export function RunList() {
   const pick = async (f: File) => { setError(''); bring.reset(); try { setZcz({ file: f.name, r: await openZcz(f) }); } catch (e) { setError((e as Error).message); } };
   return (
     <section aria-labelledby="rp-title">
-      <PageTitle><span id="rp-title">Run Predictor</span></PageTitle>
+      <PageTitle><span id="rp-title">Deployment Simulation</span></PageTitle>
       <p className="-mt-3 mb-4 text-sm text-text-muted">The wire tension running in and pulling out, before the run. {NOT_VALIDATED}</p>
       {error && <div className="mb-3"><Banner tone="danger">{error}</Banner></div>}
-      {q.data?.canEdit && <div className="mb-4 flex flex-wrap items-center gap-2"><Button variant="primary" onClick={() => setStarting(true)}><Plus aria-hidden className="size-4" />New prediction</Button><ZczPick label="Import Cerberus .zcz" onFile={(f) => void pick(f)} className="h-(--layout-control-md)" /></div>}
-      {q.isPending ? <Skeleton className="h-40" /> : q.isError ? <Banner tone="danger">{q.error.message}</Banner> : !q.data.runs.length ? <EmptyState title="No predictions yet">Start one from a job or empty.</EmptyState> : (
+      {q.data?.canEdit && <div className="mb-4 flex flex-wrap items-center gap-2"><Button variant="primary" onClick={() => setStarting(true)}><Plus aria-hidden className="size-4" />New simulation</Button><ZczPick label="Import Cerberus .zcz" onFile={(f) => void pick(f)} className="h-(--layout-control-md)" /></div>}
+      {q.isPending ? <Skeleton className="h-40" /> : q.isError ? <Banner tone="danger">{q.error.message}</Banner> : !q.data.runs.length ? <EmptyState title="No simulations yet">Start one from a job or empty.</EmptyState> : (
         <Card className="overflow-x-auto p-0"><table className="w-full min-w-[46rem] text-sm">
-          <thead><tr className="border-b border-border">{['Prediction', 'Well', 'DRSS', 'Pulling out', 'Last saved', ''].map((h) => <th key={h} scope="col" className="px-3 py-2 text-left font-mono text-label font-semibold uppercase text-text-muted">{h}</th>)}</tr></thead>
+          <thead><tr className="border-b border-border">{['Simulation', 'Well', 'DRSS', 'Pulling out', 'Last saved', ''].map((h) => <th key={h} scope="col" className="px-3 py-2 text-left font-mono text-label font-semibold uppercase text-text-muted">{h}</th>)}</tr></thead>
           <tbody>{q.data.runs.map((r) => <tr key={r.id} className="border-b border-border last:border-0 hover:bg-surface-2">
             <td className="px-3 py-2 font-semibold"><Link className="hover:underline" to={`${BASE}/${r.id}`}>{r.name}</Link></td><td className="px-3 py-2">{r.well || '—'}</td><td className="px-3 py-2 font-mono text-xs">{r.drss_no || '—'}</td>
             <td className="px-3 py-2">{r.max_pooh_lb === null ? <span className="text-text-subtle">Not complete</span> : <><span className="font-mono">{n0(r.max_pooh_lb)} lb · {Math.round(r.max_pooh_pct ?? 0)} %</span>{r.dangers > 0 && <span className="ml-2 font-semibold text-danger">{r.dangers} stop</span>}</>}</td>
@@ -76,9 +76,9 @@ export function RunList() {
               {q.data.canEdit && <Button size="sm" variant="ghost" aria-label={`Duplicate ${r.name}`} onClick={() => dup.mutate(r.id)}><Copy aria-hidden className="size-3.5" /></Button>}
               {r.canDelete && <Button size="sm" variant="ghost" className="text-danger" aria-label={`Delete ${r.name}`} onClick={() => setDeleting(r)}><Trash2 aria-hidden className="size-3.5" /></Button>}</div></td>
           </tr>)}</tbody></table></Card>)}
-      {zcz && <ZczDialog file={zcz.file} r={zcz.r} use="Make the prediction" busy={bring.isPending} error={bring.error?.message} onUse={() => bring.mutate(zcz)} onClose={() => setZcz(null)} />}
+      {zcz && <ZczDialog file={zcz.file} r={zcz.r} use="Make the simulation" busy={bring.isPending} error={bring.error?.message} onUse={() => bring.mutate(zcz)} onClose={() => setZcz(null)} />}
       {starting && <StartDialog onClose={() => setStarting(false)} onStarted={(id) => { qc.invalidateQueries({ queryKey: ['run-predictions'] }); navigate(`${BASE}/${id}`); }} />}
-      {deleting && <Dialog title={`Delete “${deleting.name}”?`} onClose={() => setDeleting(null)}><p className="mb-4 text-sm">The prediction is deleted for everyone. This cannot be undone.</p>
+      {deleting && <Dialog title={`Delete “${deleting.name}”?`} onClose={() => setDeleting(null)}><p className="mb-4 text-sm">The simulation is deleted for everyone. This cannot be undone.</p>
         <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setDeleting(null)}>Keep it</Button><Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate(deleting.id)}>Delete</Button></div></Dialog>}
     </section>
   );
@@ -95,7 +95,7 @@ function StartDialog({ onClose, onStarted }: { onClose: () => void; onStarted: (
   const start = useMutation({ mutationFn: () => api<{ id: string }>('/run-predictor', { method: 'POST', json: { name, ...(linked && job ? { job_id: job.id, run: run ?? from.data?.runs[0] ?? null } : {}) } }), onSuccess: (r) => onStarted(r.id), onError: (e: ApiError) => setError(e.message) });
   const d = from.data?.data;
   return (
-    <Dialog title="New prediction" onClose={onClose} size="lg">
+    <Dialog title="New simulation" onClose={onClose} size="lg">
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); start.mutate(); }}>
         {error && <Banner tone="danger">{error}</Banner>}
         <fieldset><legend className="mb-1 text-sm font-semibold">Link it to a job?</legend>
@@ -126,21 +126,21 @@ function StartDialog({ onClose, onStarted }: { onClose: () => void; onStarted: (
   );
 }
 
-// ---- one prediction
+// ---- one simulation
 
 interface RunReply { id: string; name: string; country: string; job_id: string | null; data: RunData; updated_at: string; canEdit: boolean }
 export function RunEditor() {
   const { id = '' } = useParams();
   const q = useQuery({ queryKey: ['run-prediction', id], queryFn: () => api<RunReply>(`/run-predictor/${id}`), gcTime: 0, refetchOnWindowFocus: false });
   if (q.isPending) return <Skeleton className="h-[60vh]" />;
-  if (q.isError) return <Banner tone="danger" action={<Link className="underline" to={BASE}>Back to the predictions</Link>}>{q.error.message}</Banner>;
+  if (q.isError) return <Banner tone="danger" action={<Link className="underline" to={BASE}>Back to the simulations</Link>}>{q.error.message}</Banner>;
   return <Editor key={q.data.updated_at} run={q.data} />;
 }
 
 type Tab = 'tension' | 'head' | 'stretch' | 'checks' | 'notes' | 'extra' | 'sens' | 'field' | 'path' | 'table';
 const TABS: [Tab, string][] = [['tension', 'Tension'], ['head', 'Cable head'], ['stretch', 'Stretch'], ['checks', 'Checks'], ['notes', 'Winch notes'], ['extra', 'Jars and limits'], ['sens', 'Sensitivity'], ['field', 'Real weights'], ['path', 'Well path'], ['table', 'Table']];
 
-/** The view stays the same when the prediction is saved (the editor starts again then). */
+/** The view stays the same when the simulation is saved (the editor starts again then). */
 const lastTab: { id: string; tab: Tab } = { id: '', tab: 'tension' };
 function Editor({ run }: { run: RunReply }) {
   const qc = useQueryClient();
@@ -188,9 +188,9 @@ function Editor({ run }: { run: RunReply }) {
   return (
     <section aria-labelledby="re-title" className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Link to={BASE} className={btnLink}><ArrowLeft aria-hidden className="size-4" />Predictions</Link>
+        <Link to={BASE} className={btnLink}><ArrowLeft aria-hidden className="size-4" />Simulations</Link>
         <h1 id="re-title" className="sr-only">{name}</h1>
-        <input aria-label="Name of the prediction" className={cx(inputClass, 'h-(--layout-control-sm) max-w-sm font-semibold')} disabled={!canEdit} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+        <input aria-label="Name of the simulation" className={cx(inputClass, 'h-(--layout-control-sm) max-w-sm font-semibold')} disabled={!canEdit} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
         {run.job_id && <Link to={`/operation/jobs/${run.job_id}/preparation`} className="text-xs text-accent-text underline">Job{d.facts.drss_no ? ` DRSS ${d.facts.drss_no}` : ''}</Link>}
         <span className="flex-1" />
         {dirty ? <span className="text-xs text-warning">Not saved</span> : <span className="text-xs text-text-subtle">Saved {riyadhStamp(run.updated_at)}</span>}
@@ -203,10 +203,10 @@ function Editor({ run }: { run: RunReply }) {
         {canEdit && <Button size="sm" variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => { setMsg(null); save.mutate(); }}>Save</Button>}
       </div>
       {msg && <Banner tone={msg.ok ? 'success' : 'danger'}>{msg.t}</Banner>}
-      {zcz && <ZczDialog file={zcz.file} r={zcz.r} use="Use it here" warn="It replaces what it holds on this prediction: well, line, tool string and conditions. Nothing is kept until you save." onClose={() => setZcz(null)}
+      {zcz && <ZczDialog file={zcz.file} r={zcz.r} use="Use it here" warn="It replaces what it holds on this simulation: well, line, tool string and conditions. Nothing is kept until you save." onClose={() => setZcz(null)}
         onUse={() => { const next = applyZcz(d, zcz.r.part, zcz.file), c = cleanRun(next); setZcz(null); if ('error' in c) { setMsg({ ok: false, t: c.error }); return; } setD(c.data); setMsg({ ok: true, t: `Filled in from ${zcz.file}. Save to keep it.` }); }} />}
       {view === 'string' ? <>
-        <div className="flex flex-wrap items-center gap-2"><Button size="sm" onClick={() => setView('run')}><ArrowLeft aria-hidden className="size-3.5" />Back to the prediction</Button><h2 className="text-sm font-semibold">Tool string</h2>{k && <span className="text-xs text-text-muted">Pulling out {n0(k.max_pooh_lb)} lb, {Math.round(k.max_pooh_pct)} % of the working limit</span>}{stop && <span className="text-xs font-bold text-danger">Stop: see the prediction</span>}</div>
+        <div className="flex flex-wrap items-center gap-2"><Button size="sm" onClick={() => setView('run')}><ArrowLeft aria-hidden className="size-3.5" />Back to the simulation</Button><h2 className="text-sm font-semibold">Tool string</h2>{k && <span className="text-xs text-text-muted">Pulling out {n0(k.max_pooh_lb)} lb, {Math.round(k.max_pooh_pct)} % of the working limit</span>}{stop && <span className="text-xs font-bold text-danger">Stop: see the simulation</span>}</div>
         <StringView d={d} set={set} canEdit={canEdit} runId={run.id} />
       </> : <>
       <Banner tone="info">{NOT_VALIDATED}</Banner>
@@ -234,7 +234,7 @@ function Editor({ run }: { run: RunReply }) {
           {k && <Card className="p-4 text-sm"><h2 className="label-caps mb-2 text-text-muted">Assumed</h2><ul className="list-disc space-y-0.5 pl-5 text-text-muted">{a.notes.map((t) => <li key={t}>{t}</li>)}</ul>
             <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3"><Button size="sm" loading={busy} onClick={doSpecial}>Least string weight and weak point</Button>
               {sp && <span role="status">{sp.min_string_lb === null ? 'No string weight up to ten times this one runs in.' : <>Least string to run in: <b className="font-mono">{n0(sp.min_string_lb)} lb</b> (now {n0(sp.string_lb)} lb).</>} {sp.wp_ok ? <>Weak point: <b className="font-mono">{n0(sp.wp_min_lb)} to {n0(sp.wp_max_lb)} lb</b> at the cable head.</> : 'No weak point fits: the pull at the head leaves no room below the working limit.'}</span>}</div></Card>}
-          {stop && <p className="sr-only" role="alert">This prediction has stop warnings.</p>}
+          {stop && <p className="sr-only" role="alert">This simulation has stop warnings.</p>}
         </div>
 
         <div className="space-y-4">
@@ -295,8 +295,8 @@ function Editor({ run }: { run: RunReply }) {
 
       </>}
 
-      {open === 'well' && <Dialog title={`Well of this prediction${d.facts.well ? `: ${d.facts.well}` : ''}`} onClose={() => setOpen('')} size="xl">
-        <p className="mb-3 text-xs text-text-muted">This is the prediction’s own copy. Changing it here does not change Well Data.</p>
+      {open === 'well' && <Dialog title={`Well of this simulation${d.facts.well ? `: ${d.facts.well}` : ''}`} onClose={() => setOpen('')} size="xl">
+        <p className="mb-3 text-xs text-text-muted">This is the simulation’s own copy. Changing it here does not change Well Data.</p>
         <WellForm well={d.well} canEdit={canEdit} onChange={(well: WellData) => set({ well, well_source: well.survey === d.well.survey ? d.well_source : '', well_id: well.survey === d.well.survey ? d.well_id : null })} /></Dialog>}
       {open === 'more' && <MoreInputs d={d} set={set} canEdit={canEdit} onClose={() => setOpen('')} />}
       {open === 'defaults' && <DefaultsDialog d={d} set={set} canEdit={canEdit} country={run.country} onClose={() => setOpen('')} />}
@@ -328,7 +328,7 @@ function ReportDialog({ empty, onClose, onMake }: { empty: ReportPart[]; onClose
         <p className="rounded-md border border-border bg-surface-2 p-3 text-xs text-text-muted"><b className="text-text">Always in the report:</b> the cover, with the job details, the status, every stop and caution, what was assumed and the planning aid notice.</p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {[...new Set(REPORT_PARTS.map((p) => p.group))].map((g) => <fieldset key={g}><legend className="label-caps mb-1.5 text-text-muted">{g}</legend>
-            {REPORT_PARTS.filter((p) => p.group === g).map((p) => <label key={p.key} className="flex min-h-8 items-center gap-2 text-sm"><input type="checkbox" className="size-4" checked={on.includes(p.key)} onChange={(e) => pick(p.key, e.target.checked)} />{p.label}{empty.includes(p.key) && <span className="text-xs text-text-subtle">none on this prediction</span>}</label>)}
+            {REPORT_PARTS.filter((p) => p.group === g).map((p) => <label key={p.key} className="flex min-h-8 items-center gap-2 text-sm"><input type="checkbox" className="size-4" checked={on.includes(p.key)} onChange={(e) => pick(p.key, e.target.checked)} />{p.label}{empty.includes(p.key) && <span className="text-xs text-text-subtle">none on this simulation</span>}</label>)}
           </fieldset>)}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2"><span className="mr-auto text-xs text-text-subtle">{on.length} of {ALL_PARTS.length} chosen</span><Button variant="ghost" type="button" onClick={onClose}>Cancel</Button><Button variant="primary" type="button" loading={busy} onClick={() => void make()}><FileDown aria-hidden className="size-4" />Make the PDF</Button></div>
@@ -399,7 +399,7 @@ function StringView({ d, set, canEdit, runId }: { d: RunData; set: (p: Partial<R
       {err && <Banner tone="danger">{err}</Banner>}
       <DiagramWorkspace key={taken} kind="toolstring" rows={d.tools} onRows={put} job={job} run={d.run_no ?? 1} rev={0} canEdit={canEdit}
         start={canEdit && <div className="w-64"><SearchSelect ariaLabel="Take a Tool String Diagram" value="" allowEmpty={false} placeholder="Take a Tool String Diagram…" options={(strings.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.well ?? '' }))} onChange={(v) => void take(v)} /></div>}
-        side={(sel) => sel != null && d.tools[sel] ? <Card className="space-y-3 p-4"><Num id="t-rol" label="Friction the rollers take off" unit="%" v={d.tools[sel].rollers_pct || null} off={!canEdit} hint="Run Predictor only; blank when there are none" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, rollers_pct: Math.min(100, Math.max(0, v ?? 0)) } : t)))} />
+        side={(sel) => sel != null && d.tools[sel] ? <Card className="space-y-3 p-4"><Num id="t-rol" label="Friction the rollers take off" unit="%" v={d.tools[sel].rollers_pct || null} off={!canEdit} hint="Deployment Simulation only; blank when there are none" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, rollers_pct: Math.min(100, Math.max(0, v ?? 0)) } : t)))} />
           <Num id="t-side" label="Side force" unit="lb" v={d.tools[sel].side_lb ?? null} off={!canEdit} hint="Pushes the part to the wall: sticking, magnets. Blank when there is none" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, side_lb: v || undefined } : t)))} />
           {/jar/.test(d.tools[sel].kind) && <div className="grid grid-cols-2 gap-3"><Num id="t-jl" label="Jar fires at, low" unit="lb" v={d.tools[sel].jar_low_lb ?? null} off={!canEdit} on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, jar_low_lb: v || undefined } : t)))} /><Num id="t-jh" label="High" unit="lb" v={d.tools[sel].jar_high_lb ?? null} off={!canEdit} hint="Blank: the same" on={(v) => put(d.tools.map((t, i) => (i === sel ? { ...t, jar_high_lb: v || undefined } : t)))} /></div>}</Card> : null} />
     </div>

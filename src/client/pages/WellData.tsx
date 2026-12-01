@@ -10,7 +10,7 @@ import { Collapsible } from '../components/Collapsible';
 import { Dialog } from '../components/Dialog';
 import { Banner, Button, Card, EmptyState, Field, PageTitle, Skeleton, cx, inputClass } from '../components/ui';
 
-// Well Data (6z.78): each well's survey, casing and tubing, and fluids, for the Run Predictor. The same editor opens on a
+// Well Data (6z.78): each well's survey, casing and tubing, and fluids, for Deployment Simulation. The same editor opens on a
 // job's Preparation for the job's well.
 
 const cell = cx(inputClass, 'h-(--layout-control-sm) px-2 font-mono text-xs');
@@ -207,7 +207,7 @@ export function WellList() {
   return (
     <section aria-labelledby="wd-title">
       <PageTitle><span id="wd-title">Well Data</span></PageTitle>
-      <p className="-mt-3 mb-4 text-sm text-text-muted">Each well’s survey, casing and fluids, used by the Run Predictor. A survey added on a job’s Preparation is kept here too, under the job’s well.</p>
+      <p className="-mt-3 mb-4 text-sm text-text-muted">Each well’s survey, casing and fluids, used by Deployment Simulation. A survey added on a job’s Preparation is kept here too, under the job’s well.</p>
       {error && <div className="mb-3"><Banner tone="danger">{error}</Banner></div>}
       <div className="mb-4 flex flex-wrap items-end gap-3">
         {q.data?.canEdit && <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); setError(''); add.mutate(); }}>
@@ -227,7 +227,7 @@ export function WellList() {
               {w.canDelete && <Button size="sm" variant="ghost" className="text-danger" aria-label={`Delete ${w.name}`} onClick={() => setDeleting(w)}><Trash2 aria-hidden className="size-3.5" /></Button>}</div></td>
           </tr>)}</tbody></table></Card>)}
       {deleting && <Dialog title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)}>
-        <p className="mb-4 text-sm">The survey, casing and fluids go for everyone. Predictions already made keep their own copy.</p>
+        <p className="mb-4 text-sm">The survey, casing and fluids go for everyone. Simulations already made keep their own copy.</p>
         <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setDeleting(null)}>Keep it</Button><Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate(deleting.id)}>Delete</Button></div></Dialog>}
     </section>
   );
@@ -272,7 +272,7 @@ export function JobWellSurvey({ jobId, well }: { jobId: string; well: string | n
   const q = useQuery({ queryKey: ['job-well', jobId, well], queryFn: () => api<JobWell>(`/run-predictor/job-well/${jobId}`), refetchOnWindowFocus: false });
   const s = q.data?.saved?.well.survey.length ?? 0;
   return (
-    <Collapsible title="Well survey" status={q.data?.name ? { done: s > 1 ? 1 : 0, total: 1, note: 'No survey' } : null} aside={s > 1 ? `${s} stations to ${fmt(q.data!.saved!.well.survey[s - 1].md_ft, 0)} ft` : 'For the Run Predictor'}>
+    <Collapsible title="Well survey" status={q.data?.name ? { done: s > 1 ? 1 : 0, total: 1, note: 'No survey' } : null} aside={s > 1 ? `${s} stations to ${fmt(q.data!.saved!.well.survey[s - 1].md_ft, 0)} ft` : 'For Deployment Simulation'}>
       {q.isPending ? <Skeleton className="h-20" /> : q.isError ? <Banner tone="danger">{q.error.message}</Banner> : !q.data.name ? <p className="text-sm text-text-muted">Fill in the well on Design and save the job to add its survey.</p> : <JobWellForm key={q.data.saved?.updated_at ?? 'new'} jobId={jobId} d={q.data} />}
     </Collapsible>
   );

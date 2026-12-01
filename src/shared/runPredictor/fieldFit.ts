@@ -1,4 +1,4 @@
-// What the weights of real runs say about a prediction (6z.85). First the straight hole, where friction hardly matters: the
+// What the weights of real runs say about a simulation (6z.85). First the straight hole, where friction hardly matters: the
 // weight indicator's scale and zero and the stuffing box. Then, with those taken out, the friction where the well turns, out
 // and in, and the drag of the fluid where a pump log gives the rate. The other order puts a wrong scale into the friction.
 // A log cannot tell a wrong load cell from a wrong line weight, nor the zero from the wellhead pressure: it says so.
@@ -71,9 +71,9 @@ const lowest = (f: (x: number) => number, lo: number, hi: number, step: number) 
   for (let x = lo; x <= hi + 1e-9; x += step) { const v = f(x); if (v < low) { low = v; best = x; } }
   return golden(f, Math.max(lo, best - step), Math.min(hi, best + step), 7);
 };
-/** The prediction with a friction one way, and without the runs, so copies are quick. */
+/** The simulation with a friction one way, and without the runs, so copies are quick. */
 const withMu = (d: RunData, dir: 'in' | 'out', mu: number) => { const x = withParam({ ...d, real: undefined }, dir === 'in' ? 'friction_in' : 'friction_out', mu); x.friction.factor = 1; return x; };
-/** The prediction with the drag of every fluid running in multiplied. */
+/** The simulation with the drag of every fluid running in multiplied. */
 export const withDrag = (d: RunData, factor: number): RunData => ({ ...d, fluids_out: d.fluids_out ?? d.well.fluids, well: { ...d.well, fluids: d.well.fluids.map((f) => ({ ...f, factor: (f.factor ?? 1) * factor })) } });
 /** The depth where the well first leaves the vertical, ft; null: it never does. */
 function kickOf(S: Solver): number | null { for (let m = 0; m <= S.sv.td; m += 5) if (S.sv.at(m).inc > KICK_INC) return m / 0.3048; return null; }
@@ -164,7 +164,7 @@ export function together(fits: RunFit[]): FieldAll {
   const ok = fits.flatMap((f) => (f.straight?.ok ? [f.straight] : [])), mus = (k: 'in' | 'out') => fits.flatMap((f) => { const s = f[k]; return s && !s.atEdge ? [s.mu] : []; });
   return { scale: spread(ok.filter((s) => s.scaled).map((s) => s.scale)), zero: spread(ok.map((s) => s.zero), 0), sbf: spread(ok.flatMap((s) => (s.sbf === null ? [] : [s.sbf])), 0), in: spread(mus('in')), out: spread(mus('out')), drag: spread(fits.flatMap((f) => (f.drag && !f.drag.atEdge ? [f.drag.factor] : [])), 2) };
 }
-/** The prediction with what was found: friction, stuffing box and drag. Never the scale or the zero, which are the indicator's. */
+/** The simulation with what was found: friction, stuffing box and drag. Never the scale or the zero, which are the indicator's. */
 export function applyFound(d: RunData, f: { in?: number | null; out?: number | null; sbf?: number | null; drag?: number | null }): RunData {
   let x: RunData = { ...d, friction: { ...d.friction } };
   // a single figure for all depths only for the way that was found

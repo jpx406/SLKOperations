@@ -8,7 +8,7 @@ import { Dialog } from '../components/Dialog';
 import { Banner, Button, Field, Skeleton, cx, inputClass } from '../components/ui';
 import { FluidTable, NumCell } from './WellData';
 
-// The rest of the Run Predictor (6z.82): more inputs, jars and limits, what the answer depends on, the friction of a real
+// The rest of Deployment Simulation (6z.82): more inputs, jars and limits, what the answer depends on, the friction of a real
 // job, and the defaults. The real runs are in RunField.tsx.
 
 const n0 = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : (Math.round(v) || 0).toLocaleString('en-US'));
@@ -54,7 +54,7 @@ export function MoreInputs({ d, set, canEdit, onClose }: { d: RunData; set: Set;
         <section><Head t="Fluids pulling out"><span /></Head>
           <label className="mb-2 flex items-center gap-2 text-sm"><input type="checkbox" className="size-4" disabled={off} checked={!!d.fluids_out} onChange={(e) => set({ fluids_out: e.target.checked ? structuredClone(d.well.fluids) as FluidRow[] : undefined })} />Not the same as running in</label>
           {d.fluids_out && <FluidTable fluids={d.fluids_out} unit="ft" td={td} canEdit={canEdit} onChange={(fluids_out) => set({ fluids_out })} />}</section>
-        <section><Head t="Wellhead pressure by pump rate">For the least pump rate. With no rows, the wellhead pressure of the prediction is used.</Head>
+        <section><Head t="Wellhead pressure by pump rate">For the least pump rate. With no rows, the wellhead pressure of the simulation is used.</Head>
           <EditRows name="Wellhead pressure by pump rate" rows={op.pump} canEdit={canEdit} cols={[{ key: 'bpm', label: 'Pump rate (bpm)' }, { key: 'psi', label: 'Wellhead (psi)' }]} add={() => ({ bpm: (op.pump[op.pump.length - 1]?.bpm ?? -1) + 1, psi: op.pump[op.pump.length - 1]?.psi ?? op.siwhp_psi ?? 0 })} onChange={(pump) => put({ pump })} /></section>
       </div>
     </Dialog>
@@ -97,7 +97,7 @@ const OUT: [keyof SensRow & string, string, (v: number) => string][] = [['reach'
 export function SensitivityTab({ d, set, canEdit }: { d: RunData; set: Set; canEdit: boolean }) {
   const s: SensSetup = d.sens ?? { a: 'friction_in', av: around(d, 'friction_in'), b: null, bv: [] };
   const [done, setDone] = useState<{ of: string; rows: SensRow[] } | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState('');
-  const key = JSON.stringify({ ...d, sens: s });   // kept with the prediction, so the report has it
+  const key = JSON.stringify({ ...d, sens: s });   // kept with the simulation, so the report has it
   const put = (p: Partial<SensSetup>) => set({ sens: { ...s, ...p } });
   const run = () => { setBusy(true); setErr(''); setTimeout(() => { try { setDone({ of: key, rows: sensitivity(d, s) }); if (!d.sens) set({ sens: s }); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } }, 30); };
   const pick = (id: string, v: SensParam | null, on: (k: SensParam | null) => void, none: boolean) => <select id={id} className={inputClass} disabled={!canEdit} value={v ?? ''} onChange={(e) => on((e.target.value || null) as SensParam | null)}>{none && <option value="">Nothing else</option>}{SENS_PARAMS.filter((k) => !none || k !== s.a).map((k) => <option key={k} value={k}>{SENS_LABEL[k][0]}{SENS_LABEL[k][1] ? ` (${SENS_LABEL[k][1]})` : ''}</option>)}</select>;
@@ -123,24 +123,24 @@ function ListInput({ id, v, n, off, on }: { id: string; v: number[]; n: number; 
   return <input id={id} className={inputClass} disabled={off} value={t} onChange={(e) => setT(e.target.value)} onBlur={() => { const x = readList(t, n); if (x.length && listText(x) !== listText(v)) on(x); else setT(listText(v)); }} />;
 }
 
-// ---- defaults: the country's, set by an admin; what is changed here stays with this prediction and its job
+// ---- defaults: the country's, set by an admin; what is changed here stays with this simulation and its job
 interface Defaults { defaults: RunDefaults | null; country: string | null; canSet: boolean }
 export function DefaultsDialog({ d, set, canEdit, country, onClose }: { d: RunData; set: Set; canEdit: boolean; country: string; onClose: () => void }) {
   const qc = useQueryClient(), key = ['run-defaults', country], q = useQuery({ queryKey: key, queryFn: () => api<Defaults>(`/run-predictor/defaults?country=${encodeURIComponent(country)}`) }), [msg, setMsg] = useState('');
   const save = useMutation({ mutationFn: (data: RunDefaults | null) => api('/run-predictor/defaults', { method: 'PUT', json: { country, data } }), onSuccess: (_, v) => { setMsg(v ? `Saved. New jobs in ${country} start with these.` : `Removed. New jobs in ${country} start with the app’s own.`); void qc.invalidateQueries({ queryKey: key }); } });
-  const use = (v: RunDefaults | null) => { const x = applyDefaults(d, v ?? pickDefaults(emptyRun())); set({ op: x.op, friction: { ...x.friction, sections: v ? x.friction.sections : undefined }, wire: x.wire }); setMsg('Put on this prediction. Save it to keep them.'); };
+  const use = (v: RunDefaults | null) => { const x = applyDefaults(d, v ?? pickDefaults(emptyRun())); set({ op: x.op, friction: { ...x.friction, sections: v ? x.friction.sections : undefined }, wire: x.wire }); setMsg('Put on this simulation. Save it to keep them.'); };
   const v = q.data?.defaults ?? null;
   return (
     <Dialog title="Defaults" onClose={onClose}>
       <div className="space-y-4 text-sm">
-        <p className="text-xs text-text-muted">Every job starts with the defaults of its country, set by an admin, or with the app’s own when there are none: friction, stuffing box, speeds, limits, drag and how it is worked out. What you change on a prediction stays with it and its job, and never changes other jobs.</p>
+        <p className="text-xs text-text-muted">Every job starts with the defaults of its country, set by an admin, or with the app’s own when there are none: friction, stuffing box, speeds, limits, drag and how it is worked out. What you change on a simulation stays with it and its job, and never changes other jobs.</p>
         {save.error && <Banner tone="danger">{save.error.message}</Banner>}{msg && <Banner tone="success">{msg}</Banner>}
         {q.isPending ? <Skeleton className="h-24" /> : q.isError ? <Banner tone="danger">{q.error.message}</Banner> : <>
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-40 flex-1 font-semibold">{country}<span className="block text-xs font-normal text-text-muted">{v ? `Friction ${v.friction.wire} in, ${v.friction.wire_out} out · working limit ${v.limit_pct} %` : 'Not set: the app’s own are used'}</span></span>
-            {canEdit && v && <Button size="sm" onClick={() => use(v)}>Put on this prediction</Button>}</div>
-          {canEdit && <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-40 flex-1 font-semibold">The app’s own<span className="block text-xs font-normal text-text-muted">Friction 0.3 in, 0.25 out · working limit 50 %</span></span><Button size="sm" onClick={() => use(null)}>Put on this prediction</Button></div>}
-          {q.data.canSet ? <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-40 flex-1 font-semibold">Admin<span className="block text-xs font-normal text-text-muted">For new jobs in {country}. Predictions already made do not change.</span></span>
-            <Button size="sm" loading={save.isPending && !!save.variables} onClick={() => { setMsg(''); save.mutate(pickDefaults(d)); }}>Save this prediction’s as the defaults</Button>{v && <Button size="sm" variant="ghost" aria-label={`Remove the defaults of ${country}`} onClick={() => { setMsg(''); save.mutate(null); }}><Trash2 aria-hidden className="size-3.5" /></Button>}</div>
+            {canEdit && v && <Button size="sm" onClick={() => use(v)}>Put on this simulation</Button>}</div>
+          {canEdit && <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-40 flex-1 font-semibold">The app’s own<span className="block text-xs font-normal text-text-muted">Friction 0.3 in, 0.25 out · working limit 50 %</span></span><Button size="sm" onClick={() => use(null)}>Put on this simulation</Button></div>}
+          {q.data.canSet ? <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3"><span className="min-w-40 flex-1 font-semibold">Admin<span className="block text-xs font-normal text-text-muted">For new jobs in {country}. Simulations already made do not change.</span></span>
+            <Button size="sm" loading={save.isPending && !!save.variables} onClick={() => { setMsg(''); save.mutate(pickDefaults(d)); }}>Save this simulation’s as the defaults</Button>{v && <Button size="sm" variant="ghost" aria-label={`Remove the defaults of ${country}`} onClick={() => { setMsg(''); save.mutate(null); }}><Trash2 aria-hidden className="size-3.5" /></Button>}</div>
             : <p className="border-t border-border pt-3 text-xs text-text-subtle">An admin sets the defaults of the country.</p>}
         </>}
       </div>

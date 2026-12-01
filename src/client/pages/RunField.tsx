@@ -12,7 +12,7 @@ import { api, apiRaw } from '../api';
 import { Banner, Button, Field, cx, inputClass } from '../components/ui';
 import { NumCell } from './WellData';
 
-// Real weights (6z.85): the logged runs of a job against the prediction, what they say about the indicator, the stuffing box,
+// Real weights (6z.85): the logged runs of a job against the simulation, what they say about the indicator, the stuffing box,
 // the friction and the drag, and what is kept of it by line, unit and field.
 
 const n0 = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : (Math.round(v) || 0).toLocaleString('en-US'));
@@ -45,7 +45,7 @@ function joined(files: Read[]): Sample[] {
 }
 
 interface Found { of: string; fits: RunFit[]; all: FieldAll; blind: Blind[]; plan: number; with: number }
-/** What was found on each prediction, so it is still there once the prediction is saved (the editor starts again then). */
+/** What was found on each simulation, so it is still there once the simulation is saved (the editor starts again then). */
 const lastFound = new Map<string, Found>();
 /** What a fit depends on, the same before and after a save. */
 const fitKey = (d: RunData) => { const c = cleanRun(d); return JSON.stringify({ ...('data' in c ? c.data : d), facts: null, planned: null, sens: null }); };
@@ -80,11 +80,11 @@ export function FieldTab({ d, set, canEdit, runId, dirty, country }: { d: RunDat
     if (!more.length) { setErr('Too few steady readings in those runs'); return; }
     // the same run from another file, or again with a pump log, takes the place of the first
     const sig = (r: FieldRun) => r.points.map((p) => `${p.dir}${p.ft}:${p.lb}`).join(), next = [...real.filter((x) => !more.some((m) => m.name === x.name || sig(m) === sig(x))), ...more];
-    if (next.length > MAX_FIELD_RUNS) { setErr(`A prediction holds ${MAX_FIELD_RUNS} runs. Take some off first`); return; }
+    if (next.length > MAX_FIELD_RUNS) { setErr(`A simulation holds ${MAX_FIELD_RUNS} runs. Take some off first`); return; }
     if (next.reduce((a, r) => a + r.points.length, 0) > MAX_FIELD_POINTS) { setErr('Those runs are too long to keep together. Take some off first'); return; }
     set({ real: next }); setFiles([]); setPumps([]); setFound(null);
   };
-  // what was found stands while the prediction it was found on does
+  // what was found stands while the simulation it was found on does
   const key = useMemo(() => fitKey(d), [d]), now = found?.of === key ? found : null;
   const doFit = () => { setBusy('fit'); setErr(''); setMsg(''); setTimeout(() => {
     try {
@@ -95,7 +95,7 @@ export function FieldTab({ d, set, canEdit, runId, dirty, country }: { d: RunDat
   const put = (v: { in?: number | null; out?: number | null; sbf?: number | null; drag?: number | null }, from: string) => {
     const x = applyFound(d, v);
     set({ friction: x.friction, op: x.op, well: x.well, fluids_out: x.fluids_out, planned: planOf(d, from) });
-    setMsg('Put on this prediction, with the planned values kept beside it. Save it to keep them.');
+    setMsg('Put on this simulation, with the planned values kept beside it. Save it to keep them.');
   };
   const back = () => { const x = plannedRun(d); set({ friction: x.friction, op: x.op, well: x.well, fluids_out: x.fluids_out, planned: undefined }); setMsg('The planned values are back.'); };
   const canApply = now && (now.all.in || now.all.out || now.all.sbf || now.all.drag);
@@ -104,7 +104,7 @@ export function FieldTab({ d, set, canEdit, runId, dirty, country }: { d: RunDat
   const kinds = files.filter((f, i) => files.findIndex((q) => q.t.header.join('|') === f.t.header.join('|')) === i && f.t.delim !== 'Benchmark' && f.t.delim !== 'Lineminder');
   return (
     <div className="space-y-5 text-sm">
-      <p className="text-xs text-text-muted">Compare the weights of real runs with the prediction, and find the indicator’s scale, the stuffing box, the friction and the drag. Nothing changes until you apply it.</p>
+      <p className="text-xs text-text-muted">Compare the weights of real runs with the simulation, and find the indicator’s scale, the stuffing box, the friction and the drag. Nothing changes until you apply it.</p>
       {err && <Banner tone="danger">{err}</Banner>}{msg && <Banner tone="success">{msg}</Banner>}
       {d.planned && <div className="rounded-md border border-border p-3"><p>Values from real runs are in use ({d.planned.from}). Planned: friction {d.planned.friction.wire} in and {d.planned.friction.wire_out} out, stuffing box {n0(d.planned.sbf_rih_lb)} lb.</p>{canEdit && <Button size="sm" className="mt-2" onClick={back}>Put the planned values back</Button>}</div>}
       {canEdit && <section><Head t="Winch files">Lineminder, Benchmark (2K backup, DLOG, HOISLOG), CSV or text. Several files are joined.{d.job_id ? ' The files kept on the job’s Closure are listed.' : ''}</Head>
@@ -136,11 +136,11 @@ export function FieldTab({ d, set, canEdit, runId, dirty, country }: { d: RunDat
             return [f.name, n0(s?.rmsNow), n0(s?.rmsFit), s ? (s.scaled ? <span key="s" className={cx(!s.ok && 'text-danger')}>{s.scale.toFixed(3)}</span> : 'taken as 1') : '—', sign(s?.zero), n0(s?.sbf), mu(f.in), mu(f.out), f.drag ? (f.drag.atEdge ? 'at the limit' : f.drag.factor.toFixed(2)) : '—'];
           })]} />
           <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-text-muted">{[...new Set(now.fits.flatMap((f) => f.notes.map((t) => (now.fits.length > 1 && now.fits.some((g) => !g.notes.includes(t)) ? `${f.name}: ${t}` : t))))].map((t) => <li key={t}>{t}.</li>)}<li>A friction is searched from 0 to {FIT_MAX}. One at the limit is not used.</li></ul></section>
-        <section><Head t="Read less predicted, lb">By part of the well, as the prediction stands and after what was found.</Head>
+        <section><Head t="Read less predicted, lb">By part of the well, as the simulation stands and after what was found.</Head>
           <Grid label="Read less predicted" heads={['Run and part', 'ft', 'In, now', 'Out, now', 'In, after', 'Out, after']} rows={now.fits.flatMap((f) => f.zones.map((z) => [now.fits.length > 1 ? `${f.name}: ${z.label}` : z.label, `${n0(z.from)} to ${n0(z.to)}`, sign(z.inNow), sign(z.outNow), sign(z.inFit), sign(z.outFit)]))} /></section>
         {now.blind.length > 0 && <section><Head t="Each run predicted from the others, pulling out">What these values are worth on a run they have not seen.</Head>
           <Grid label="Each run predicted from the others" heads={['Run', 'Off as planned, lb', 'Off as found', 'Highest read', 'Highest planned', 'Highest found']} rows={now.blind.map((b) => [b.name, n0(b.rmsPlan), n0(b.rmsFound), n0(b.read), n0(b.plan), <span key="f" className={cx(b.found < b.read && 'font-bold text-danger')}>{n0(b.found)}</span>])} /></section>}
-        {canEdit && canApply && <section className="rounded-md border border-border p-3"><Head t="Put it on this prediction">Friction, stuffing box and drag only. The indicator’s scale and zero are not part of a prediction.</Head>
+        {canEdit && canApply && <section className="rounded-md border border-border p-3"><Head t="Put it on this simulation">Friction, stuffing box and drag only. The indicator’s scale and zero are not part of a simulation.</Head>
           <p className="mb-2">Highest weight pulling out: planned <b className="font-mono">{n0(now.plan)} lb</b>, with these <b className={cx('font-mono', now.with < now.plan * 0.99 && 'text-warning')}>{n0(now.with)} lb</b>.{now.with < now.plan * 0.99 ? ' The planned weight stays beside it: use that one for the limits.' : ''}</p>
           <Button variant="primary" size="sm" onClick={() => put({ in: now.all.in?.mid ?? null, out: now.all.out?.mid ?? null, sbf: now.all.sbf?.mid ?? null, drag: now.all.drag?.mid ?? null }, `${used.length} logged run${used.length === 1 ? '' : 's'}`)}>Apply</Button></section>}
       </div>}
@@ -159,17 +159,17 @@ function Learned({ d, canEdit, runId, dirty, country, fits, onPut }: { d: RunDat
   const del = useMutation({ mutationFn: (id: string) => api(`/run-predictor/learned/${id}`, { method: 'DELETE' }), onSuccess: () => { setMsg('Deleted.'); void qc.invalidateQueries({ queryKey: key }); } });
   const toDefault = useMutation({
     mutationFn: (g: (typeof groups)[number]) => { const b = applyDefaults(emptyRun(), def.data!.defaults ?? pickDefaults(emptyRun())), x = applyFound(b, { in: g.in?.mid ?? null, out: g.out?.mid ?? null, sbf: g.sbf?.mid ?? null }); return api('/run-predictor/defaults', { method: 'PUT', json: { country, data: pickDefaults(x) } }); },
-    onSuccess: () => { setAsk(''); setMsg(`Saved as the defaults of ${country}. Predictions already made do not change.`); void qc.invalidateQueries({ queryKey: ['run-defaults', country] }); },
+    onSuccess: () => { setAsk(''); setMsg(`Saved as the defaults of ${country}. Simulations already made do not change.`); void qc.invalidateQueries({ queryKey: ['run-defaults', country] }); },
   });
   const fail = keep.error ?? del.error ?? toDefault.error;
-  const why = dirty ? 'Save the prediction first' : !lineOf(d.wire) || !(d.facts.field.trim() || d.facts.unit_number.trim()) ? 'Fill in the line, and the field or the unit, first' : undefined;
+  const why = dirty ? 'Save the simulation first' : !lineOf(d.wire) || !(d.facts.field.trim() || d.facts.unit_number.trim()) ? 'Fill in the line, and the field or the unit, first' : undefined;
   return (
-    <section className="border-t border-border pt-4"><Head t="Learned from real runs">Kept by line, unit and field in {country}, and shown from three runs up. They change no prediction by themselves.</Head>
+    <section className="border-t border-border pt-4"><Head t="Learned from real runs">Kept by line, unit and field in {country}, and shown from three runs up. They change no simulation by themselves.</Head>
       {fail && <Banner tone="danger">{fail.message}</Banner>}{msg && <Banner tone="success">{msg}</Banner>}
       {canEdit && runs.length > 0 && <div className="mb-3 flex flex-wrap items-center gap-2"><Button size="sm" loading={keep.isPending} disabled={!!why} title={why} onClick={() => { setMsg(''); keep.mutate(); }}>{mine ? 'Keep again' : 'Keep'} the values of {runs.length} run{runs.length === 1 ? '' : 's'}</Button><span className="text-xs text-text-muted">{why ?? [lineOf(d.wire), d.facts.unit_number && `unit ${d.facts.unit_number}`, d.facts.field].filter(Boolean).join(' · ')}</span></div>}
       {q.isError ? <Banner tone="danger">{q.error.message}</Banner> : groups.length === 0 ? <p className="text-text-muted">{q.isPending ? 'Loading…' : 'Nothing yet for this line, unit and field.'}</p> : <ul className="space-y-2">{groups.map((g) => <li key={g.key} className="rounded-md border border-border p-3"><p className="font-semibold">{g.label} <span className="text-xs font-normal text-text-muted">{g.runs} runs in {g.wells} well{g.wells === 1 ? '' : 's'}</span></p>
         <dl className="mt-1 grid grid-cols-1 gap-x-4 gap-y-0.5 text-xs sm:grid-cols-2 lg:grid-cols-3">{([['Friction in', range(g.in, 3)], ['Friction out', range(g.out, 3)], ['Stuffing box, lb', range(g.sbf, 0)], ['Drag while pumping', range(g.drag, 2)], ['Indicator scale', range(g.scale, 3)]] as const).map(([k, v]) => <div key={k} className="flex gap-2"><dt className="text-text-muted">{k}</dt><dd className="font-mono">{v}</dd></div>)}</dl>
-        <div className="mt-2 flex flex-wrap items-center gap-2">{canEdit && (g.in || g.out || g.sbf || g.drag) && <Button size="sm" onClick={() => onPut({ in: g.in?.mid ?? null, out: g.out?.mid ?? null, sbf: g.sbf?.mid ?? null, drag: g.drag ? g.drag.mid / dragOf(d) : null }, `${g.label.replace(/^This/, 'this')}, ${g.runs} runs`)}>Put on this prediction</Button>}
+        <div className="mt-2 flex flex-wrap items-center gap-2">{canEdit && (g.in || g.out || g.sbf || g.drag) && <Button size="sm" onClick={() => onPut({ in: g.in?.mid ?? null, out: g.out?.mid ?? null, sbf: g.sbf?.mid ?? null, drag: g.drag ? g.drag.mid / dragOf(d) : null }, `${g.label.replace(/^This/, 'this')}, ${g.runs} runs`)}>Put on this simulation</Button>}
           {def.data?.canSet && (g.in || g.out || g.sbf) && (ask === g.key ? <><span className="text-xs">New jobs in {country} will start with these instead of {def.data.defaults ? `${def.data.defaults.friction.wire} in, ${def.data.defaults.friction.wire_out} out` : 'the app’s 0.3 in, 0.25 out'}.</span><Button size="sm" variant="primary" loading={toDefault.isPending} onClick={() => { setMsg(''); toDefault.mutate(g); }}>Make them the defaults</Button><Button size="sm" variant="ghost" onClick={() => setAsk('')}>Cancel</Button></> : <Button size="sm" variant="ghost" onClick={() => setAsk(g.key)}>Make the country’s defaults…</Button>)}</div></li>)}</ul>}
       {rows.length > 0 && <div className="mt-2"><Button size="sm" variant="ghost" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Hide' : 'See'} what is kept ({rows.length})</Button>
         {all && <ul className="mt-1 divide-y divide-border">{rows.map((r) => <li key={r.id} className="flex items-center gap-2 py-1.5"><span className="min-w-0 flex-1"><b>{r.name}</b> <span className="text-xs text-text-muted">{[r.well, r.line, r.unit && `unit ${r.unit}`, r.field, `${r.runs.length} run${r.runs.length === 1 ? '' : 's'}`, r.updated_by_name].filter(Boolean).join(' · ')}</span></span>{r.canDelete && <Button size="sm" variant="ghost" loading={del.isPending && del.variables === r.id} aria-label={`Delete the values of ${r.name}`} onClick={() => { setMsg(''); del.mutate(r.id); }}><Trash2 aria-hidden className="size-3.5" /></Button>}</li>)}</ul>}</div>}

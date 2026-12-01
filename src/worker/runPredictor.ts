@@ -11,8 +11,8 @@ import type { AppBindings, AuthedUser, Env } from './env';
 import { getJob } from './jobs';
 import { logRow } from './lib';
 
-// Utilities, Run Predictor and Well Data (6z.78), mounted at /run-predictor. Everything is kept to the person's countries.
-// A prediction is worked out again here when it is saved, so the figures kept are the server's. A well's survey can also be
+// Utilities, Deployment Simulation and Well Data (6z.78), mounted at /run-predictor. Everything is kept to the person's countries.
+// A simulation is worked out again here when it is saved, so the figures kept are the server's. A well's survey can also be
 // added from the job's Preparation, with the Preparation right.
 
 export const runPredictor = new Hono<AppBindings>();
@@ -125,7 +125,7 @@ runPredictor.get('/jobs', async (c) => {
   return c.json(results);
 });
 
-/** Everything a prediction takes from a job: well and survey, wire, pressure, depth, and the string of one run. */
+/** Everything a simulation takes from a job: well and survey, wire, pressure, depth, and the string of one run. */
 async function fromJob(env: Env, u: AuthedUser, jobId: string, run: number | null) {
   const job = u.menus.jobs?.view ? await getJob(env, u, jobId) : null;
   if (!job) return null;
@@ -153,11 +153,11 @@ runPredictor.get('/wires', async (c) => {
 });
 
 // ---- defaults ---------------------------------------------------------------------------------------------------------
-// What a job's first prediction starts with: the country's defaults, set by an admin, else the app's own (6z.83). What is
-// changed after that stays with the job: its next prediction starts from its last one, and no other job is touched.
+// What a job's first simulation starts with: the country's defaults, set by an admin, else the app's own (6z.83). What is
+// changed after that stays with the job: its next simulation starts from its last one, and no other job is touched.
 
 const countryDefaults = async (env: Env, country: string) => parse<Record<string, unknown>>((await env.DB.prepare('SELECT data FROM run_defaults WHERE id = ?').bind(`country:${country}`).first<{ data: string }>())?.data ?? null);
-/** The settings of the job's last prediction, when it has one. */
+/** The settings of the job's last simulation, when it has one. */
 const jobSettings = async (env: Env, jobId: string) => {
   const r = await env.DB.prepare('SELECT data FROM run_predictions WHERE job_id = ? ORDER BY updated_at DESC LIMIT 1').bind(jobId).first<{ data: string }>(), c = r ? cleanRun(parse(r.data)) : null;
   return c && 'data' in c ? pickDefaults(c.data) : null;
@@ -172,14 +172,14 @@ runPredictor.put('/defaults', async (c) => {
   if (!b || !u.countries.includes(country)) return c.json({ error: 'Choose the country' }, 400);
   const id = `country:${country}`;
   if (b.data === null) {
-    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_defaults WHERE id = ?').bind(id), audit(c.env, u, 'delete', 'run_defaults', id, `Run Predictor: the defaults of ${country} removed`)]);
+    await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_defaults WHERE id = ?').bind(id), audit(c.env, u, 'delete', 'run_defaults', id, `Deployment Simulation: the defaults of ${country} removed`)]);
     return c.json({ ok: true });
   }
-  // read through a prediction, so only known figures in range are kept
+  // read through a simulation, so only known figures in range are kept
   const d = pickDefaults(applyDefaults(emptyRun(), b.data));
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO run_defaults (id, data, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated_by = excluded.updated_by, updated_at = excluded.updated_at').bind(id, JSON.stringify(d), u.username, now()),
-    audit(c.env, u, 'edit', 'run_defaults', id, `Run Predictor: the defaults of ${country} saved (friction ${d.friction.wire} in, ${d.friction.wire_out} out)`),
+    audit(c.env, u, 'edit', 'run_defaults', id, `Deployment Simulation: the defaults of ${country} saved (friction ${d.friction.wire} in, ${d.friction.wire_out} out)`),
   ]);
   return c.json({ ok: true });
 });
@@ -193,12 +193,12 @@ runPredictor.get('/learned', async (c) => {
     FROM run_learned l LEFT JOIN user_roles p ON p.username = l.updated_by WHERE l.country = ? ORDER BY l.updated_at DESC LIMIT 500`).bind(country).all<Record<string, string>>();
   return c.json({ rows: results.map(({ created_by, runs, ...r }) => ({ ...r, runs: cleanLearned(parse(runs)), canDelete: mayDelete(u, created_by) })) as unknown as LearnedRow[] });
 });
-/** Keeps what the runs of a saved prediction gave: { run_id, runs }. Keeping again replaces it. */
+/** Keeps what the runs of a saved simulation gave: { run_id, runs }. Keeping again replaces it. */
 runPredictor.post('/learned', async (c) => {
   const u = c.get('user'), b = await readBody(c), r = await findRun(c.env, u, text(b?.run_id, 60));
-  if (!r) return c.json({ error: 'Prediction not found' }, 404);
+  if (!r) return c.json({ error: 'Simulation not found' }, 404);
   const runs = cleanLearned(b?.runs), clean = cleanRun(parse(r.data));
-  if ('error' in clean || !clean.data.real?.length) return c.json({ error: 'Save the prediction with its real runs first' }, 409);
+  if ('error' in clean || !clean.data.real?.length) return c.json({ error: 'Save the simulation with its real runs first' }, 409);
   if (!runs.length) return c.json({ error: 'No run gave a value to keep' }, 400);
   if (runs.length > clean.data.real.length) return c.json({ error: 'There are more values than runs. Reload the page' }, 400);
   const d = clean.data, line = lineOf(d.wire);
@@ -208,7 +208,7 @@ runPredictor.post('/learned', async (c) => {
     c.env.DB.prepare(`INSERT INTO run_learned (id, country, run_id, name, well, line, unit, field, runs, created_by, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (run_id) WHERE run_id IS NOT NULL DO UPDATE SET name = excluded.name, well = excluded.well, line = excluded.line, unit = excluded.unit, field = excluded.field, runs = excluded.runs, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
       .bind(crypto.randomUUID(), r.country, r.id, r.name, d.facts.well, line, d.facts.unit_number, d.facts.field, JSON.stringify(runs), u.username, u.username, at),
-    audit(c.env, u, 'edit', 'run_learned', r.id, `Run Predictor: values from ${runs.length} real run${runs.length === 1 ? '' : 's'} of “${r.name}” kept (${line}${d.facts.field ? `, ${d.facts.field}` : ''})`),
+    audit(c.env, u, 'edit', 'run_learned', r.id, `Deployment Simulation: values from ${runs.length} real run${runs.length === 1 ? '' : 's'} of “${r.name}” kept (${line}${d.facts.field ? `, ${d.facts.field}` : ''})`),
   ]);
   return c.json({ ok: true, runs: runs.length });
 });
@@ -216,11 +216,11 @@ runPredictor.delete('/learned/:id', async (c) => {
   const u = c.get('user'), r = await c.env.DB.prepare('SELECT id, name, created_by FROM run_learned WHERE id = ? AND country IN (SELECT value FROM json_each(?))').bind(c.req.param('id'), scope(u)).first<{ id: string; name: string; created_by: string }>();
   if (!r) return c.json({ error: 'Not found' }, 404);
   if (!mayDelete(u, r.created_by)) return c.json({ error: 'Only whoever kept the values, or an admin, can delete them' }, 403);
-  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_learned WHERE id = ?').bind(r.id), audit(c.env, u, 'delete', 'run_learned', r.id, `Run Predictor: values from the real runs of “${r.name}” deleted`)]);
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_learned WHERE id = ?').bind(r.id), audit(c.env, u, 'delete', 'run_learned', r.id, `Deployment Simulation: values from the real runs of “${r.name}” deleted`)]);
   return c.json({ ok: true });
 });
 
-// ---- predictions ----------------------------------------------------------------------------------------------------
+// ---- simulations ----------------------------------------------------------------------------------------------------
 
 interface RunRow { id: string; country: string; name: string; job_id: string | null; data: string; result: string | null; engine_version: string | null; created_by: string; created_at: string; updated_by: string; updated_at: string }
 const findRun = (env: Env, u: AuthedUser, id: string) => env.DB.prepare('SELECT * FROM run_predictions WHERE id = ? AND country IN (SELECT value FROM json_each(?))').bind(id, scope(u)).first<RunRow>();
@@ -235,10 +235,10 @@ runPredictor.get('/', async (c) => {
   return c.json({ runs: results.map((r) => ({ ...r, canDelete: mayDelete(u, r.created_by) })), canEdit: !!u.menus.utilities?.edit });
 });
 
-/** Starts a prediction, empty, from a job ({ job_id, run }) or from a .zcz file read in the page ({ imported, file }). */
+/** Starts a simulation, empty, from a job ({ job_id, run }) or from a .zcz file read in the page ({ imported, file }). */
 runPredictor.post('/', async (c) => {
   const u = c.get('user'), b = await readBody(c);
-  if (!b) return c.json({ error: 'The prediction is too large' }, 413);
+  if (!b) return c.json({ error: 'The simulation is too large' }, 413);
   let data = { ...emptyRun(), facts: { ...emptyRun().facts, prepared_by: u.fullName } }, country = newCountry(u, c.req.header('X-SLK-Country'));
   if (b.job_id) {
     const r = await fromJob(c.env, u, text(b.job_id, 60), Number(b.run) || null);
@@ -254,82 +254,82 @@ runPredictor.post('/', async (c) => {
     if ('error' in clean) return c.json({ error: clean.error }, 400);
     data = clean.data;
   }
-  const id = crypto.randomUUID(), name = text(b.name) || [data.facts.well || 'Run prediction', data.facts.drss_no, data.run_no ? `Run ${data.run_no}` : ''].filter(Boolean).join(' ') || 'Run prediction';
+  const id = crypto.randomUUID(), name = text(b.name) || [data.facts.well || 'Deployment Simulation', data.facts.drss_no, data.run_no ? `Run ${data.run_no}` : ''].filter(Boolean).join(' ') || 'Deployment Simulation';
   const a = predict(data);
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO run_predictions (id, country, name, job_id, data, result, engine_version, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, country, name, data.job_id, JSON.stringify(data), a.kpis ? JSON.stringify({ kpis: a.kpis, warnings: a.warnings, notes: a.notes }) : null, a.kpis ? ENGINE_VERSION : null, u.username, u.username),
-    audit(c.env, u, 'create', 'run_prediction', id, `Run prediction “${name}”${data.facts.drss_no ? ` from DRSS ${data.facts.drss_no}` : ''}${b.imported ? ` from the file ${file}` : ''}`),
+    audit(c.env, u, 'create', 'run_prediction', id, `Deployment Simulation “${name}”${data.facts.drss_no ? ` from DRSS ${data.facts.drss_no}` : ''}${b.imported ? ` from the file ${file}` : ''}`),
   ]);
   return c.json({ id }, 201);
 });
 
 runPredictor.get('/:id', async (c) => {
   const u = c.get('user'), r = await findRun(c.env, u, c.req.param('id'));
-  if (!r) return c.json({ error: 'Prediction not found' }, 404);
+  if (!r) return c.json({ error: 'Simulation not found' }, 404);
   const clean = cleanRun(parse(r.data));
-  if ('error' in clean) return c.json({ error: 'This prediction could not be read' }, 500);
+  if ('error' in clean) return c.json({ error: 'This simulation could not be read' }, 500);
   return c.json({ id: r.id, name: r.name, country: r.country, job_id: r.job_id, data: clean.data, saved: parse(r.result), engine_version: r.engine_version, updated_at: r.updated_at, canEdit: !!u.menus.utilities?.edit, canDelete: mayDelete(u, r.created_by) });
 });
 
 runPredictor.put('/:id', async (c) => {
   const u = c.get('user'), r = await findRun(c.env, u, c.req.param('id'));
-  if (!r) return c.json({ error: 'Prediction not found' }, 404);
+  if (!r) return c.json({ error: 'Simulation not found' }, 404);
   const b = await readBody(c);
-  if (!b) return c.json({ error: 'The prediction is too large' }, 413);
+  if (!b) return c.json({ error: 'The simulation is too large' }, 413);
   const name = b.name === undefined ? r.name : text(b.name);
-  if (!name) return c.json({ error: 'Give the prediction a name' }, 400);
-  if (b.updated_at !== undefined && b.updated_at !== r.updated_at) return c.json({ error: 'Someone else saved this prediction. Reload it, then make your change again' }, 409);
+  if (!name) return c.json({ error: 'Give the simulation a name' }, 400);
+  if (b.updated_at !== undefined && b.updated_at !== r.updated_at) return c.json({ error: 'Someone else saved this simulation. Reload it, then make your change again' }, 409);
   const clean = cleanRun(b.data === undefined ? parse(r.data) : b.data);
   if ('error' in clean) return c.json({ error: clean.error }, 400);
-  // the job link is set when the prediction starts, not by the browser
+  // the job link is set when the simulation starts, not by the browser
   const data = { ...clean.data, job_id: r.job_id }, a = predict(data), at = now();
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE run_predictions SET name = ?, data = ?, result = ?, engine_version = ?, updated_by = ?, updated_at = ? WHERE id = ?')
       .bind(name, JSON.stringify(data), a.kpis ? JSON.stringify({ kpis: a.kpis, warnings: a.warnings, notes: a.notes }) : null, a.kpis ? ENGINE_VERSION : null, u.username, at, r.id),
-    audit(c.env, u, 'edit', 'run_prediction', r.id, `Run prediction “${name}”${a.kpis ? `: ${Math.round(a.kpis.max_pooh_lb)} lb pulling out, ${Math.round(a.kpis.max_pooh_pct)} % of the working limit` : ', not complete'}`),
+    audit(c.env, u, 'edit', 'run_prediction', r.id, `Deployment Simulation “${name}”${a.kpis ? `: ${Math.round(a.kpis.max_pooh_lb)} lb pulling out, ${Math.round(a.kpis.max_pooh_pct)} % of the working limit` : ', not complete'}`),
   ]);
   return c.json({ ok: true, name, updated_at: at });
 });
 
 runPredictor.post('/:id/duplicate', async (c) => {
   const u = c.get('user'), r = await findRun(c.env, u, c.req.param('id'));
-  if (!r) return c.json({ error: 'Prediction not found' }, 404);
+  if (!r) return c.json({ error: 'Simulation not found' }, 404);
   const { results } = await c.env.DB.prepare('SELECT name FROM run_predictions WHERE country = ?').bind(r.country).all<{ name: string }>();
   const id = crypto.randomUUID(), name = copyName(r.name, results.map((x) => x.name));
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO run_predictions (id, country, name, job_id, data, result, engine_version, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, r.country, name, r.job_id, r.data, r.result, r.engine_version, u.username, u.username),
-    audit(c.env, u, 'duplicate', 'run_prediction', id, `Run prediction “${name}” from “${r.name}”`),
+    audit(c.env, u, 'duplicate', 'run_prediction', id, `Deployment Simulation “${name}” from “${r.name}”`),
   ]);
   return c.json({ id }, 201);
 });
 
-/** The report of the saved prediction as a PDF, with the parts asked for: { parts }. */
+/** The report of the saved simulation as a PDF, with the parts asked for: { parts }. */
 runPredictor.post('/:id/report', async (c) => {
   const u = c.get('user'), r = await findRun(c.env, u, c.req.param('id'));
-  if (!r) return c.json({ error: 'Prediction not found' }, 404);
+  if (!r) return c.json({ error: 'Simulation not found' }, 404);
   const b = await readBody(c), parts = readParts(b?.parts) ?? DEFAULT_PARTS, clean = cleanRun(parse(r.data));
-  if ('error' in clean) return c.json({ error: 'This prediction could not be read' }, 500);
+  if ('error' in clean) return c.json({ error: 'This simulation could not be read' }, 500);
   const answer = predict(clean.data);
-  if (!answer.result) return c.json({ error: `The prediction is not complete. Still needed: ${answer.missing.join('; ')}` }, 409);
+  if (!answer.result) return c.json({ error: `The simulation is not complete. Still needed: ${answer.missing.join('; ')}` }, 409);
   const bytes = runPdf({ name: r.name, data: clean.data, answer, special: parts.includes('special') ? runSpecial(clean.data, answer.result) : null, saved: riyadhStamp(r.updated_at), savedAt: r.updated_at, by: clean.data.facts.prepared_by || u.fullName, parts });
-  return new Response(bytes, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="run-prediction.pdf"', 'Cache-Control': 'private, no-store' } });
+  return new Response(bytes, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="deployment-simulation.pdf"', 'Cache-Control': 'private, no-store' } });
 });
 
-/** Notes that a winch file, or a .zcz ({ kind: 'zcz' }), was made from the saved prediction (the file is written in the page). */
+/** Notes that a winch file, or a .zcz ({ kind: 'zcz' }), was made from the saved simulation (the file is written in the page). */
 runPredictor.post('/:id/exported', async (c) => {
   const u = c.get('user'), r = await findRun(c.env, u, c.req.param('id'));
-  if (!r) return c.json({ error: 'Prediction not found' }, 404);
-  if (!r.result) return c.json({ error: 'The prediction is not complete' }, 409);
+  if (!r) return c.json({ error: 'Simulation not found' }, 404);
+  if (!r.result) return c.json({ error: 'The simulation is not complete' }, 409);
   const kind = (await readBody(c))?.kind === 'zcz' ? '.zcz' : '.rpr';
-  await audit(c.env, u, 'export', 'run_prediction', r.id, `${kind} file made from run prediction “${r.name}” as saved ${r.updated_at}`).run();
+  await audit(c.env, u, 'export', 'run_prediction', r.id, `${kind} file made from deployment simulation “${r.name}” as saved ${r.updated_at}`).run();
   return c.json({ ok: true });
 });
 
 runPredictor.delete('/:id', async (c) => {
   const u = c.get('user'), r = await findRun(c.env, u, c.req.param('id'));
-  if (!r) return c.json({ error: 'Prediction not found' }, 404);
-  if (!mayDelete(u, r.created_by)) return c.json({ error: 'Only whoever made the prediction, or an admin, can delete it' }, 403);
-  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_predictions WHERE id = ?').bind(r.id), audit(c.env, u, 'delete', 'run_prediction', r.id, `Run prediction “${r.name}” deleted`)]);
+  if (!r) return c.json({ error: 'Simulation not found' }, 404);
+  if (!mayDelete(u, r.created_by)) return c.json({ error: 'Only whoever made the simulation, or an admin, can delete it' }, 403);
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM run_predictions WHERE id = ?').bind(r.id), audit(c.env, u, 'delete', 'run_prediction', r.id, `Deployment Simulation “${r.name}” deleted`)]);
   return c.json({ ok: true });
 });

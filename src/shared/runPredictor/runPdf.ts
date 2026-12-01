@@ -1,9 +1,9 @@
-// The run prediction as a PDF (6z.78; parts to choose 6z.79; laid out like a deployment simulation report, 6z.81): a cover
+// The deployment simulation as a PDF (6z.78; parts to choose 6z.79; laid out like a deployment simulation report, 6z.81): a cover
 // with the status, then reaching depth, working at depth, tools and wire, the weak point, charts, the winch operator's
 // notes and the inputs. The cover is in every report with every stop and caution on it, so a stop can't be left out. The
 // tool string is the Tool String Diagram's own sheet (6z.80). Server only: the sheet holds the part pictures.
 import { PdfDoc, textWidth, wrap } from '../pdf';
-import { NESR_LOGO_DARK_JPEG, SLK_MARK_JPEG } from '../brandLogo';
+import { SLK_MARK_JPEG } from '../brandLogo';
 import { diagramChecks, stringTotals } from '../diagram';
 import { diagramPage } from '../diagramPdf';
 import { DEFAULT_PARTS, NOT_VALIDATED, type ReportPart } from './reportParts';
@@ -20,27 +20,26 @@ const GREEN: C = [0.1, 0.36, 0.25], RED: C = [0.78, 0.12, 0.12], BLUE: C = [0.1,
 const LIGHT: Record<Level, C> = { red: [0.88, 0.1, 0.1], yellow: [0.98, 0.82, 0.1], green: [0.15, 0.7, 0.25], info: [0.82, 0.82, 0.82], na: [1, 1, 1] };
 const whole = (n: number) => (Math.round(n) || 0).toLocaleString('en-US');
 const decode = (j: { width: number; height: number; base64: string }) => ({ width: j.width, height: j.height, data: Uint8Array.from(atob(j.base64), (c) => c.charCodeAt(0)) });
-const LOGO = decode(NESR_LOGO_DARK_JPEG), MARK = decode(SLK_MARK_JPEG);
+const MARK = decode(SLK_MARK_JPEG);
 
-/** Pages with the NESR logo at the top and the report's name at the foot, but for the tool string sheet, which has its own. */
+/** Pages with the app's mark and the report's name at the top (6z.86), but for the tool string sheet, which has its own. */
 class Report extends PdfDoc {
   private target?: string[];
   private plain = new Set<string[]>();
   override get page() { return this.target ?? super.page; }
-  override addPage() { super.addPage(); this.y = this.height - 96; }
+  override addPage() { super.addPage(); this.y = this.height - 84; }
   plainPage() { super.addPage(); this.plain.add(this.page); }
-  dress(left: string, project: string, made: string) {
+  dress(project: string, made: string) {
     for (const pg of this.pages) {
       if (this.plain.has(pg)) continue;
       this.target = pg;
       const L = this.margin, R = this.width - L, top = this.height - 34;
-      this.text(L, top - 34, left, { size: 13 });
-      this.jpeg(LOGO, R - 60, top - 44, 60, 60 * (LOGO.height / LOGO.width));
-      this.line(L, top - 48, R, top - 48, 0.2);
-      this.jpeg(MARK, L, 40, 20, 20);
-      this.text(L + 26, 52, 'Run prediction', { size: 8, bold: true }); this.text(L + 26, 42, `SLK Operations Hub, engine ${ENGINE_VERSION}. Planning aid.`, { size: 7, color: GREY });
-      let name = `Project: ${project}`; while (name.length > 12 && textWidth(name, 8) > 250) name = name.slice(0, -1);
-      this.text(R - textWidth(name, 8), 52, name, { size: 8 }); this.text(R - textWidth(made, 7), 42, made, { size: 7, color: GREY });
+      this.jpeg(MARK, L, top - 32, 32, 32);
+      this.text(L + 42, top - 13, 'Deployment Simulation', { size: 12, bold: true });
+      this.text(L + 42, top - 27, `NESR Operation Hub - Tool Deployment Simulation, engine ${ENGINE_VERSION}. Planning aid.`, { size: 8, color: GREY });
+      let name = `Project: ${project}`; while (name.length > 12 && textWidth(name, 10) > R - L - 42 - 150) name = name.slice(0, -1);
+      this.text(R - textWidth(name, 10), top - 13, name, { size: 10 }); this.text(R - textWidth(made, 8), top - 27, made, { size: 8, color: GREY });
+      this.line(L, top - 40, R, top - 40, 0.6);
     }
     this.target = undefined;
   }
@@ -117,7 +116,7 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
 
   // ==== cover
   const mid = (t: string, size: number, color: C) => p.text(p.width / 2 - textWidth(t, size, true) / 2, p.y, t, { size, bold: true, color });
-  p.y -= 10; mid('RUN PREDICTION', 16, GREEN); p.y -= 15; mid('Slickline tool deployment simulation', 10.5, GREY); p.y -= 8;
+  p.y -= 10; mid('DEPLOYMENT SIMULATION', 16, GREEN); p.y -= 15; mid('Slickline tool string', 10.5, GREY); p.y -= 8;
   pairs([['Project', o.name], ['Well', f.well], ['Prepared by', f.prepared_by || o.by], ['Wire', [d.wire.grade || d.wire.serial, d.wire.dia_in ? `${d.wire.dia_in} in` : ''].filter(Boolean).join(', ')], ['Client company', f.client], ['Tool string', `${d.run_no ? `Run ${d.run_no}, ` : ''}${d.tools.length} parts, ${whole(k.string_weight_lb)} lb`],
     ['Simulation date', o.saved], ['Weak point, low / high', wp ? `${whole(d.op.wp_low_lb!)} / ${wpHi ? whole(d.op.wp_high_lb!) : '-'} lb` : 'Not given'], ['Field', f.field], ['DRSS / ticket', [f.drss_no, f.ticket_no].filter(Boolean).join(' / ')], ['Rig / location', f.rig], ['Unit / job date', [f.unit_number, f.date].filter(Boolean).join(' / ')]]);
   if (f.comments) p.para(`Comments: ${f.comments}`, { size: 8.5, gap: 2 });
@@ -259,11 +258,11 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
     const num = (v: number | null | undefined) => (v === null || v === undefined ? '-' : (v > 0 ? '+' : '') + whole(v)), rng = (q: { mid: number; lo: number; hi: number } | null, dec: number) => (q ? `${q.mid.toFixed(dec)} (${q.lo.toFixed(dec)} to ${q.hi.toFixed(dec)})` : '-');
     page(); title('Weights of real runs');
     const dots = (k1: 'in' | 'out'): Line => ({ label: k1 === 'in' ? 'Read running in' : 'Read pulling out', color: k1 === 'in' ? BLUE : LEAF, dots: true, pts: runs.flatMap((r) => r.points.filter((q) => q.dir === k1 && q.ft <= depth).filter((_, i, v) => v.length * runs.length < 600 || i % Math.ceil((v.length * runs.length) / 600) === 0).map((q) => [q.lb, q.ft] as Pt)) });
-    chart('Surface weight, prediction and read', [line('Running in', BLUE, (q) => lb(q.rih)), line('Pulling out', LEAF, (q) => lb(q.pooh)), dots('in'), dots('out')], 'Surface weight (lb)', { h: 300 });
+    chart('Surface weight, simulation and read', [line('Running in', BLUE, (q) => lb(q.rih)), line('Pulling out', LEAF, (q) => lb(q.pooh)), dots('in'), dots('out')], 'Surface weight (lb)', { h: 300 });
     for (const t of fieldAdvice(all, blind)) p.para(`Check: ${t}.`, { size: 8.5, color: AMBER, gap: 2 });
     table('What each run gave', ['Run', 'Points', 'Off, now', 'After', 'Scale', 'Zero lb', 'Box lb', 'Mu in', 'Mu out', 'Drag'], [0.28, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08, 0.08],
       [...fits.map((q) => [q.name, String(q.points), q.straight ? whole(q.straight.rmsNow) : '-', q.straight ? whole(q.straight.rmsFit) : '-', q.straight?.scaled ? q.straight.scale.toFixed(3) : '-', num(q.straight?.zero), q.straight?.sbf === null || !q.straight ? '-' : whole(q.straight.sbf), q.in ? (q.in.atEdge ? 'at limit' : q.in.mu.toFixed(3)) : '-', q.out ? (q.out.atEdge ? 'at limit' : q.out.mu.toFixed(3)) : '-', q.drag ? (q.drag.atEdge ? 'at limit' : q.drag.factor.toFixed(2)) : '-'])]);
-    p.para('Off, now and After: how far the readings in the straight hole are from the prediction, lb. Scale, Zero and Box: the weight indicator and the stuffing box. Mu: the friction found below, with those taken out.', { size: 7.5, color: GREY, gap: 2 });
+    p.para('Off, now and After: how far the readings in the straight hole are from the simulation, lb. Scale, Zero and Box: the weight indicator and the stuffing box. Mu: the friction found below, with those taken out.', { size: 7.5, color: GREY, gap: 2 });
     pairs([['Indicator scale', rng(all.scale, 3)], ['Stuffing box, lb', rng(all.sbf, 0)], ['Friction in', rng(all.in, 3)], ['Friction out', rng(all.out, 3)], ['Zero, lb', rng(all.zero, 0)], ['Drag while pumping', rng(all.drag, 2)]]);
     table('Read less predicted, lb', ['Run', 'Part of the well', 'ft', 'In, now', 'Out, now', 'In, after', 'Out, after'], [0.28, 0.2, 0.16, 0.09, 0.09, 0.09, 0.09], fits.flatMap((q) => q.zones.map((z) => [q.name, z.label, `${whole(z.from)} to ${whole(z.to)}`, num(z.inNow), num(z.outNow), num(z.inFit), num(z.outFit)])), 7.5);
     if (blind.length) table('Each run predicted from the others, pulling out', ['Run', 'Off as planned', 'Off as found', 'Highest read', 'Highest planned', 'Highest found'], [0.35, 0.13, 0.13, 0.13, 0.13, 0.13], blind.map((q) => [q.name, whole(q.rmsPlan), whole(q.rmsFound), whole(q.read), whole(q.plan), q.found < q.read ? `*${whole(q.found)}` : whole(q.found)]));
@@ -316,6 +315,6 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
   if (on.has('tension_data')) { page(); title('Tension data'); table('Tension at surface (lb)', ['Depth ft', 'Running in', 'Pulling out', 'Out, low', 'Out, high'], five, rows.map((q, i) => [wd(q), w0(q.rih), w0(q.pooh), lim ? w0(lim[i].poohLo) : '-', lim ? w0(lim[i].poohHi) : '-'])); }
   if (on.has('head_data')) { page(); title('Cable head data'); table('Tension at the cable head (lb)', ['Depth ft', 'Running in', 'Pulling out'], three, rows.map((q) => [wd(q), w0(q.rihHead), w0(q.poohHead)])); }
   if (on.has('stretch_data')) { page(); title('Stretch data'); table('Wire stretch (ft)', ['Depth ft', 'Running in', 'Pulling out'], three, rows.map((q) => [wd(q), ft(q.stRih).toFixed(2), ft(q.stPooh).toFixed(2)])); }
-  p.dress('NESR Slickline', o.name, `Prepared ${o.saved}`);
-  return p.bytes(`Run prediction · ${o.name} · engine ${ENGINE_VERSION} · planning aid`);
+  p.dress(o.name, `Prepared ${o.saved}`);
+  return p.bytes(`Deployment Simulation · ${o.name} · engine ${ENGINE_VERSION} · planning aid`);
 }

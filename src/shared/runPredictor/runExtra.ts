@@ -119,7 +119,7 @@ export function toolFit(d: RunData, inp: RunPredictorInput): { parts: Fit[]; wor
 // ---- what the answer depends on
 export const SENS_LABEL: Record<SensParam, [string, string]> = { depth: ['Depth', 'ft'], friction_in: ['Friction, in', ''], friction_out: ['Friction, out', ''], whp: ['Wellhead pressure', 'psi'], density: ['Fluid density', 'pcf'], flow_in: ['Flow, in', 'bpm'], speed_in: ['Speed, in', 'ft/min'], string: ['String weight', 'lb'], force_in: ['Force on the end, in', 'lb'], mbl: ['Breaking strength', 'lb'] };
 export interface SensRow { a: number; b: number | null; reach: number; minIn: number; minTension: number; maxOut: number; maxPct: number; headIn: number; overpull: number | null }
-/** A prediction with one input changed. */
+/** A simulation with one input changed. */
 export function withParam(d: RunData, k: SensParam, v: number): RunData {
   const x = structuredClone(d), W = x.tools.reduce((a, t) => a + (t.weight_lb ?? 0), 0);
   if (k === 'depth') x.op.max_depth_ft = v;
