@@ -2249,3 +2249,9 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - **Names:** menu, page, dialogs, messages, help, rights, audit and the PDF's file name; a prediction is now a simulation. The page moved to `/utilities/deployment-simulation` and the old addresses lead there. The API, the tables and the source files keep their names; audit lines already written are as they were.
 
 **Verified:** `npm run check` (725 Node, 69 Worker tests); in the preview, the list and an editor from an old address, at 1280 px (list) and 390 px, no console errors and no sideways scroll; two pages of a sample report drawn and looked at.
+
+## 6z.87 Deployment Simulation: NESR logo on the report
+
+- **Owner's request:** the report's head has the NESR logo, white on black, in place of the app's mark. It is the same on every page but the tool string sheet, which keeps its own.
+
+**Verified:** `npm run check` (725 Node, 69 Worker tests); the head of a sample report drawn and looked at.

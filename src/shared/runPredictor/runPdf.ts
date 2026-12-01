@@ -3,7 +3,7 @@
 // notes and the inputs. The cover is in every report with every stop and caution on it, so a stop can't be left out. The
 // tool string is the Tool String Diagram's own sheet (6z.80). Server only: the sheet holds the part pictures.
 import { PdfDoc, textWidth, wrap } from '../pdf';
-import { SLK_MARK_JPEG } from '../brandLogo';
+import { NESR_LOGO_TILE_JPEG } from '../brandLogo';
 import { diagramChecks, stringTotals } from '../diagram';
 import { diagramPage } from '../diagramPdf';
 import { DEFAULT_PARTS, NOT_VALIDATED, type ReportPart } from './reportParts';
@@ -20,9 +20,9 @@ const GREEN: C = [0.1, 0.36, 0.25], RED: C = [0.78, 0.12, 0.12], BLUE: C = [0.1,
 const LIGHT: Record<Level, C> = { red: [0.88, 0.1, 0.1], yellow: [0.98, 0.82, 0.1], green: [0.15, 0.7, 0.25], info: [0.82, 0.82, 0.82], na: [1, 1, 1] };
 const whole = (n: number) => (Math.round(n) || 0).toLocaleString('en-US');
 const decode = (j: { width: number; height: number; base64: string }) => ({ width: j.width, height: j.height, data: Uint8Array.from(atob(j.base64), (c) => c.charCodeAt(0)) });
-const MARK = decode(SLK_MARK_JPEG);
+const MARK = decode(NESR_LOGO_TILE_JPEG);
 
-/** Pages with the app's mark and the report's name at the top (6z.86), but for the tool string sheet, which has its own. */
+/** Pages with the NESR mark and the report's name at the top (6z.86), but for the tool string sheet, which has its own. */
 class Report extends PdfDoc {
   private target?: string[];
   private plain = new Set<string[]>();
@@ -34,10 +34,10 @@ class Report extends PdfDoc {
       if (this.plain.has(pg)) continue;
       this.target = pg;
       const L = this.margin, R = this.width - L, top = this.height - 34;
-      this.jpeg(MARK, L, top - 32, 32, 32);
-      this.text(L + 42, top - 13, 'Deployment Simulation', { size: 12, bold: true });
-      this.text(L + 42, top - 27, `NESR Operation Hub - Tool Deployment Simulation, engine ${ENGINE_VERSION}. Planning aid.`, { size: 8, color: GREY });
-      let name = `Project: ${project}`; while (name.length > 12 && textWidth(name, 10) > R - L - 42 - 150) name = name.slice(0, -1);
+      this.jpeg(MARK, L, top - 35, 36, 36);
+      this.text(L + 46, top - 13, 'Deployment Simulation', { size: 12, bold: true });
+      this.text(L + 46, top - 27, `NESR Operation Hub - Tool Deployment Simulation, engine ${ENGINE_VERSION}. Planning aid.`, { size: 8, color: GREY });
+      let name = `Project: ${project}`; while (name.length > 12 && textWidth(name, 10) > R - L - 46 - 150) name = name.slice(0, -1);
       this.text(R - textWidth(name, 10), top - 13, name, { size: 10 }); this.text(R - textWidth(made, 8), top - 27, made, { size: 8, color: GREY });
       this.line(L, top - 40, R, top - 40, 0.6);
     }
