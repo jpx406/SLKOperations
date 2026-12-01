@@ -154,7 +154,7 @@ describe('the parts of the report', () => {
   });
   it('always has the cover, with every stop, the logo and the notice, with nothing chosen', () => {
     expect(a.warnings.some((w) => w.level === 'danger')).toBe(true);
-    for (const s of [pdf([]), pdf(ALL_PARTS)]) { expect(s).toContain('STOP: '); expect(s).toContain('Highest pull'); expect(s).toContain('(DEPLOYMENT SIMULATION)'); expect(s).toContain('Stop: with these inputs'); for (const c of a.status!.checks) if (c.level === 'red') expect(s).toContain(`(${c.code} `); expect(s.split('/Im1 Do').length).toBeGreaterThan(1); expect(s).toContain('Planning aid'); expect(s).toContain('Assumed: '); expect(s).not.toMatch(/NaN|undefined|Infinity/); }
+    for (const s of [pdf([]), pdf(ALL_PARTS)]) { expect(s).toContain('STOP: '); expect(s).toContain('Highest pull'); expect(s).toContain('(TOOL DEPLOYMENT SIMULATION)'); expect(s).toContain('Stop: with these inputs'); for (const c of a.status!.checks) if (c.level === 'red') expect(s).toContain(`(${c.code} `); expect(s.split('/Im1 Do').length).toBeGreaterThan(1); expect(s).toContain('Planning aid'); expect(s).toContain('Assumed: '); expect(s).not.toMatch(/NaN|undefined|Infinity/); }
   });
   it('remembers a choice, leaving out what it does not know', () => {
     expect(readParts(['survey', 'nonsense', 'special'])).toEqual(['special', 'survey']);

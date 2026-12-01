@@ -2255,3 +2255,9 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - **Owner's request:** the report's head has the NESR logo, white on black, in place of the app's mark. It is the same on every page but the tool string sheet, which keeps its own.
 
 **Verified:** `npm run check` (725 Node, 69 Worker tests); the head of a sample report drawn and looked at.
+
+## 6z.88 Deployment Simulation: the report's title
+
+- **Owner's request:** the cover's title is Tool Deployment Simulation, and the "Slickline tool string" line under it is gone.
+
+**Verified:** `npm run check` (725 Node, 69 Worker tests); the cover of a sample report drawn and looked at.

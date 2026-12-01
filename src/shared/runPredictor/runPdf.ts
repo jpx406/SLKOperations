@@ -116,7 +116,7 @@ export function runPdf(o: { name: string; data: RunData; answer: RunAnswer; spec
 
   // ==== cover
   const mid = (t: string, size: number, color: C) => p.text(p.width / 2 - textWidth(t, size, true) / 2, p.y, t, { size, bold: true, color });
-  p.y -= 10; mid('DEPLOYMENT SIMULATION', 16, GREEN); p.y -= 15; mid('Slickline tool string', 10.5, GREY); p.y -= 8;
+  p.y -= 10; mid('TOOL DEPLOYMENT SIMULATION', 16, GREEN); p.y -= 8;
   pairs([['Project', o.name], ['Well', f.well], ['Prepared by', f.prepared_by || o.by], ['Wire', [d.wire.grade || d.wire.serial, d.wire.dia_in ? `${d.wire.dia_in} in` : ''].filter(Boolean).join(', ')], ['Client company', f.client], ['Tool string', `${d.run_no ? `Run ${d.run_no}, ` : ''}${d.tools.length} parts, ${whole(k.string_weight_lb)} lb`],
     ['Simulation date', o.saved], ['Weak point, low / high', wp ? `${whole(d.op.wp_low_lb!)} / ${wpHi ? whole(d.op.wp_high_lb!) : '-'} lb` : 'Not given'], ['Field', f.field], ['DRSS / ticket', [f.drss_no, f.ticket_no].filter(Boolean).join(' / ')], ['Rig / location', f.rig], ['Unit / job date', [f.unit_number, f.date].filter(Boolean).join(' / ')]]);
   if (f.comments) p.para(`Comments: ${f.comments}`, { size: 8.5, gap: 2 });
