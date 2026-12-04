@@ -2275,3 +2275,12 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - `replica/manuals/deployment-simulation.html`: quick start, every screen and input with units and start values, the soft-string model step by step (survey, wire weight and buoyancy, the tool string, side force and friction, surface weight, stretch, temperature and weak point, the band), fluid and drag (Darcy and Haaland, eccentricity, gas density), results, every check code with its rule, jars and limits, sensitivity, real weights, files, the report, two worked examples and the limits of the method. Also kept as a private artifact for the owner to share.
 
 **Verified:** the worked example's figures rerun through the engine (198 lb in, 454 lb out at 8,000 ft, parts adding up); the page looked at in the browser at desktop and 390 px, no sideways scroll. No app code changed.
+
+## 6z.91 Deployment Simulation manual in the app
+
+- **Owner's request:** the manual is in the app, not only as a file.
+- **Manual** on the Deployment Simulation list (for everyone who can see it) and in each simulation's top bar opens `/utilities/deployment-simulation/manual`: the manual inside the app, behind sign-in, in the app's light or dark theme, with **Save a copy** to keep it as a file. The help says where it is.
+- The manual moved from `replica/manuals/` to `src/client/manuals/deployment-simulation.html` and is bundled with its page, loaded only when opened. Its title band stays deep teal in dark mode.
+- `tests/runManual.test.ts`: the manual names every check code the app gives, carries the planning aid words and no old name, and keeps the worked example's readings.
+
+**Verified:** `npm run check` (728 Node, 69 Worker tests); in the preview, Manual from the list and from a simulation, the manual at 1024 px and 390 px (it fits its frame, no sideways scroll), no console errors from these pages.

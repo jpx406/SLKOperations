@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Copy, FileDown, FileUp, FolderOpen, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, BookOpen, Copy, FileDown, FileUp, FolderOpen, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { riyadhStamp } from '../../shared/dates';
@@ -64,7 +64,10 @@ export function RunList() {
       <PageTitle><span id="rp-title">Deployment Simulation</span></PageTitle>
       <p className="-mt-3 mb-4 text-sm text-text-muted">The wire tension running in and pulling out, before the run. {NOT_VALIDATED}</p>
       {error && <div className="mb-3"><Banner tone="danger">{error}</Banner></div>}
-      {q.data?.canEdit && <div className="mb-4 flex flex-wrap items-center gap-2"><Button variant="primary" onClick={() => setStarting(true)}><Plus aria-hidden className="size-4" />New simulation</Button><ZczPick label="Import Cerberus .zcz" onFile={(f) => void pick(f)} className="h-(--layout-control-md)" /></div>}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {q.data?.canEdit && <><Button variant="primary" onClick={() => setStarting(true)}><Plus aria-hidden className="size-4" />New simulation</Button><ZczPick label="Import Cerberus .zcz" onFile={(f) => void pick(f)} className="h-(--layout-control-md)" /></>}
+        <Link to={`${BASE}/manual`} className={cx(btnLink, 'h-(--layout-control-md)')}><BookOpen aria-hidden className="size-3.5" />Manual</Link>
+      </div>
       {q.isPending ? <Skeleton className="h-40" /> : q.isError ? <Banner tone="danger">{q.error.message}</Banner> : !q.data.runs.length ? <EmptyState title="No simulations yet">Start one from a job or empty.</EmptyState> : (
         <Card className="overflow-x-auto p-0"><table className="w-full min-w-[46rem] text-sm">
           <thead><tr className="border-b border-border">{['Simulation', 'Well', 'DRSS', 'Pulling out', 'Last saved', ''].map((h) => <th key={h} scope="col" className="px-3 py-2 text-left font-mono text-label font-semibold uppercase text-text-muted">{h}</th>)}</tr></thead>
@@ -196,6 +199,7 @@ function Editor({ run }: { run: RunReply }) {
         {dirty ? <span className="text-xs text-warning">Not saved</span> : <span className="text-xs text-text-subtle">Saved {riyadhStamp(run.updated_at)}</span>}
         <div role="group" aria-label="Units of the answer" className="flex rounded-md border border-border-strong p-0.5">{([false, true] as const).map((m) => <button type="button" key={String(m)} aria-pressed={metric === m} onClick={() => setMetric(m)} className={cx('h-7 rounded px-2.5 text-xs font-semibold', metric === m ? 'bg-surface-3 text-text' : 'text-text-muted')}>{m ? 'm, kgf' : 'ft, lb'}</button>)}</div>
         {run.job_id && canEdit && <Button size="sm" variant="ghost" loading={reload.isPending} onClick={() => reload.mutate()}><RefreshCw aria-hidden className="size-3.5" />From the job</Button>}
+        <Link to={`${BASE}/manual`} className={btnLink}><BookOpen aria-hidden className="size-3.5" />Manual</Link>
         <Button size="sm" disabled={!!why} title={why} onClick={() => setOpen('report')}><FileDown aria-hidden className="size-3.5" />Report</Button>
         {canEdit && <Button size="sm" disabled={!!why} title={why} onClick={() => void makeRpr()}><FileDown aria-hidden className="size-3.5" />.rpr</Button>}
         {canEdit && <Button size="sm" disabled={!!whyZ} title={whyZ ?? 'The job as a Cerberus file'} onClick={() => void makeZcz()}><FileDown aria-hidden className="size-3.5" />.zcz</Button>}

@@ -107,6 +107,7 @@ const router = createBrowserRouter([
       { path: 'utilities/lessons', ...page(() => import('./pages/Lessons'), 'LessonList') },
       { path: 'utilities/lessons/:id', ...page(() => import('./pages/Lessons'), 'LessonEditor') },
       { path: 'utilities/deployment-simulation', ...page(() => import('./pages/RunPredictor'), 'RunList') },
+      { path: 'utilities/deployment-simulation/manual', ...page(() => import('./pages/RunManual'), 'RunManual') },
       { path: 'utilities/deployment-simulation/:id', ...page(() => import('./pages/RunPredictor'), 'RunEditor') },
       // the old name's addresses, kept for bookmarks
       { path: 'utilities/run-predictor', element: <MovedTo path="/utilities/deployment-simulation" /> },
