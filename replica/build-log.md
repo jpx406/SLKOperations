@@ -2268,3 +2268,10 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - **Owner's words for the planning aid comment:** "Planning Aid. Calculation performed and correlated to standard models. It does not replace the job program or the operator's judgement." It is on the report, the Deployment Simulation list and editor, and the help says the same.
 
 **Verified:** `npm run check` (725 Node, 69 Worker tests); the cover and the QAF14010 page of a sample report drawn and looked at.
+
+## 6z.90 Deployment Simulation manual
+
+- **Owner's request:** a full manual for Deployment Simulation: how to use it, and every method and calculation in detail.
+- `replica/manuals/deployment-simulation.html`: quick start, every screen and input with units and start values, the soft-string model step by step (survey, wire weight and buoyancy, the tool string, side force and friction, surface weight, stretch, temperature and weak point, the band), fluid and drag (Darcy and Haaland, eccentricity, gas density), results, every check code with its rule, jars and limits, sensitivity, real weights, files, the report, two worked examples and the limits of the method. Also kept as a private artifact for the owner to share.
+
+**Verified:** the worked example's figures rerun through the engine (198 lb in, 454 lb out at 8,000 ft, parts adding up); the page looked at in the browser at desktop and 390 px, no sideways scroll. No app code changed.

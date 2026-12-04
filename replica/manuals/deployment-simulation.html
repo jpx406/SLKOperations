@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deployment Simulation Manual</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an engineering manual, calm and exact, every rule and number stated once.
+   IDEA: a bound technical bulletin: numbered chapters, ruled tables, formula boxes.
+   PICTURE: one drawing of a wire element in a curve with the forces that make up the tension.
+   COLOUR and TYPE: white, ink, one deep teal; Libre Caslon for titles, Inter for text.
+   LAYOUT: title band, section links, single reading column up to 860px, wide tables scroll. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e6ecec);--muted:light-dark(#555b63,#9fb0b2);--teal:light-dark(#0b5d63,#5cc0c6);--rule:light-dark(#d9dde0,#26363a);--soft:light-dark(#f2f6f6,#13201f);--red:light-dark(#b3261e,#ff8a80);--amber:light-dark(#8a6100,#f2c14e);--green:light-dark(#1d6b3a,#7bd89b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Libre Caslon Text",Georgia,serif;font-weight:400;line-height:1.15;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,52px);margin:0 0 12px}
+h2{font-size:32px;margin:56px 0 12px;padding-top:16px;border-top:2px solid var(--teal)}
+h3{font-size:22px;margin:32px 0 8px}
+h4{font:600 16px/1.4 Inter,sans-serif;margin:22px 0 6px}
+a{color:var(--teal)}
+p,li{max-width:72ch}
+.top{background:var(--teal);color:#fff;padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.top p{color:#e3f1f1;margin:0;max-width:64ch}
+.top .meta{margin-top:14px;font-size:14px;color:#cfe6e6}
+nav.scroll{display:flex;gap:6px 18px;flex-wrap:nowrap;padding:12px max(5vw,16px);border-bottom:1px solid var(--rule);background:var(--bg);font-size:14px;white-space:nowrap}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2;flex-wrap:wrap}}
+main{max-width:860px;margin:0 auto;padding:8px max(4vw,16px) 80px}
+.f{background:var(--soft);border-left:3px solid var(--teal);padding:12px 16px;margin:14px 0;font:15px/1.7 "Cambria Math","STIX Two Math",Georgia,serif;overflow-x:auto;white-space:pre}
+.f i{font-style:italic}
+.note{border:1px solid var(--rule);padding:12px 16px;margin:16px 0;font-size:15px}
+.note b:first-child{color:var(--teal)}
+table{border-collapse:collapse;width:100%;margin:12px 0 18px;font-size:14px}
+th,td{border-bottom:1px solid var(--rule);padding:7px 8px;text-align:left;vertical-align:top}
+th{font-weight:600;color:var(--muted);border-bottom:2px solid var(--ink)}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+code{font:14px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}.scroll a{flex:none}
+.fig{margin:20px 0 8px}
+.fig svg{width:100%;height:auto;display:block}
+.cap{font-size:14px;color:var(--muted);margin:4px 0 20px}
+.r{color:var(--red);font-weight:600}.y{color:var(--amber);font-weight:600}.g{color:var(--green);font-weight:600}
+ol.steps li{margin-bottom:8px}
+html{scroll-padding-top:72px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}.f{font-size:14px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top">
+<h1>Deployment Simulation</h1>
+<p>User manual and calculation reference for the NESR Operation Hub tool that works out slickline wire tension before a run: how to use every screen, every input, and every method and formula behind the answer.</p>
+<p class="meta">Engine 1.1.0 · App release 6z.89 · Planning Aid. Calculation performed and correlated to standard models. It does not replace the job program or the operator’s judgement.</p>
+</header>
+<nav class="scroll" aria-label="Sections">
+<a href="#overview">Overview</a><a href="#start">Quick start</a><a href="#screens">Screens</a><a href="#inputs">Inputs</a><a href="#model">The model</a><a href="#fluid">Fluid and drag</a><a href="#results">Results</a><a href="#checks">Checks</a><a href="#extra">Jars and limits</a><a href="#real">Real weights</a><a href="#files">Files</a><a href="#report">Report</a><a href="#examples">Worked examples</a><a href="#limits">Limits</a><a href="#glossary">Glossary</a>
+</nav>
+<main>
+
+<h2 id="overview">1. What it does</h2>
+<p>Deployment Simulation answers one question before a slickline run: <b>with this well, this wire and this tool string, will the string go down, and can it be pulled back, inside the wire’s limits?</b> It works out the weight the indicator should read running in and pulling out at every depth, the tension at the cable head, the stretch, the lowest tension anywhere on the wire, the overpull left to the safe operating load and to the weak point, and a list of coded checks marked red, yellow or green.</p>
+<p>It uses a <b>soft-string model</b>: the wire is treated as a flexible cable that takes the shape of the well, with no bending stiffness. The tension is built up from the tool string to surface in 2 m steps. In each step the wire adds its weight, the friction of the side force it puts on the wall, and the drag of any fluid that moves past it. At surface, the wellhead pressure pushes the wire out and the stuffing box holds it back.</p>
+
+<div class="fig" role="img" aria-label="A wire element in a curved well, with its tension at both ends, its weight, the side force from the wall and the friction along it.">
+<svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g style="color:var(--muted)" fill="none" stroke="currentColor">
+<path d="M60 20 C60 140 120 240 300 300" stroke-width="44" stroke="var(--soft)"/>
+<path d="M38 20 C38 150 104 258 292 322" stroke-width="1.5"/>
+<path d="M82 20 C82 132 136 222 308 278" stroke-width="1.5"/>
+</g>
+<path d="M60 20 C60 140 120 240 300 300" fill="none" stroke="var(--ink)" stroke-width="3"/>
+<g style="color:var(--teal)" stroke="currentColor" stroke-width="2.5" fill="none">
+<line x1="78" y1="150" x2="62" y2="70" marker-end="url(#ar)"/>
+<line x1="146" y1="228" x2="210" y2="268" marker-end="url(#ar)"/>
+</g>
+<g style="color:var(--ink)" stroke="currentColor" stroke-width="2" fill="none">
+<line x1="108" y1="196" x2="108" y2="256" marker-end="url(#ar)"/>
+<line x1="108" y1="196" x2="150" y2="166" marker-end="url(#ar)"/>
+</g>
+<g style="color:var(--red)" stroke="currentColor" stroke-width="2" fill="none"><line x1="96" y1="180" x2="84" y2="160" marker-end="url(#ar)"/></g>
+<circle cx="108" cy="196" r="5" fill="var(--ink)"/>
+<g font-family="Inter,sans-serif" font-size="14" fill="var(--ink)">
+<text x="20" y="66">T + ΔT (towards surface)</text>
+<text x="216" y="282">T (from the string below)</text>
+<text x="116" y="276">w·Δs (weight)</text>
+<text x="156" y="162">N·Δs (wall pushes)</text>
+<text x="0" y="176" fill="var(--red)">μN·Δs</text>
+</g>
+<g font-family="Inter,sans-serif" font-size="14" fill="var(--muted)">
+<text x="400" y="60">Each 2 m step of wire, from the</text>
+<text x="400" y="80">string up to surface:</text>
+<text x="400" y="116" fill="var(--ink)">ΔT = w·cosθ ± μ·N + fluid drag</text>
+<text x="400" y="146">+ pulling out (friction holds back)</text>
+<text x="400" y="166">− running in (friction helps hold up)</text>
+<text x="400" y="200">N: side force per metre, from the</text>
+<text x="400" y="220">curve and the weight across the hole</text>
+<text x="400" y="256">θ: inclination at the middle of the step</text>
+</g>
+</svg>
+</div>
+<p class="cap">Figure 1. The forces on one step of wire. The same balance, without the curve term, is used for each part of the tool string.</p>
+
+<h2 id="start">2. Quick start</h2>
+<ol class="steps">
+<li>Open <b>Utilities → Deployment Simulation</b> and press <b>New simulation</b>.</li>
+<li>Choose <b>Yes, by DRSS number</b> to start from a job (type the DRSS, ticket or well and pick the job; pick which run’s tool string to take), or <b>No, start empty</b>. Give it a name, or leave it blank to use the well, DRSS and run.</li>
+<li>From a job, the app brings in the well and its survey from Well Data (or a rough path, said so, when the well has no survey), the minimum restriction, the wire size and MBL, the wellhead pressure, the target depth, the bottom-hole temperature and the tool string of the run.</li>
+<li>Fill what is missing. The answer area lists anything that stops the calculation: the survey (two stations or more), the wire size and MBL, the line weight and stretch (needed for braided line), the tool string with every part’s length and weight, and the SIWHP (type 0 when there is none).</li>
+<li>Check the friction, the stuffing box, the fluids and the casing or tubing IDs. The answer updates as you type.</li>
+<li>Read the status line and the four figures at the top, then the <b>Checks</b> view. Fix every red item, or understand why it stands.</li>
+<li>Press <b>Save</b>. Then <b>Report</b> for the PDF, <b>.rpr</b> for the winch monitor overlay, or <b>.zcz</b> to take the job into Cerberus.</li>
+<li>After the run, add the winch log under <b>Real weights</b> to compare what was read with what was simulated.</li>
+</ol>
+
+<h2 id="screens">3. The screens</h2>
+<h3>3.1 The list</h3>
+<p>Every simulation in your countries, newest first, with its well, DRSS, the highest pull pulling out and when it was last saved. From the list you can open, duplicate (the copy keeps everything) or delete a simulation (whoever made it, or an admin). <b>Import Cerberus .zcz</b> makes a new simulation from a Cerberus wireline job file and lists what could not be read. Old links to <code>/utilities/run-predictor</code> lead to the new address.</p>
+
+<h3>3.2 The editor</h3>
+<p>The top bar holds the name, when it was saved, the units of the answer (<b>ft, lb</b> or <b>m, kgf</b>; inputs stay in ft, lb, in, psi and pcf), and the buttons <b>Report</b>, <b>.rpr</b>, <b>.zcz</b>, <b>Import .zcz</b> and <b>Save</b>. A simulation must be saved before a report or a file is made. Two people saving the same simulation are stopped: the second is told to reload.</p>
+<p>The inputs are grouped in panels: <b>Details</b> (DRSS, ticket, client, well, field, rig, unit, date, prepared by, comments), <b>Well</b> (survey, casing and tubing, fluids: the simulation’s own copy, which does not change Well Data), <b>Wire</b>, <b>Tool string</b> (edited in the Tool String Diagram’s own editor; or take a saved Tool String Diagram), <b>Operation</b>, <b>Speed and flow</b>, <b>Friction and band</b>, <b>Conditions by depth</b>, <b>More inputs</b> and <b>Defaults</b>.</p>
+<p>The answer sits beside them: the status line (<span class="g">The job can be done with these inputs</span>, <span class="y">Caution: the job can be done, with points that need attention</span>, or <span class="r">Stop: with these inputs the job probably can’t be done</span>), the warnings, four figures (<b>Highest pull, pulling out</b>; <b>At depth, running in</b>; <b>Lowest, running in</b>; <b>Working limit</b>) and the assumptions, which are always listed.</p>
+
+<h3>3.3 The views</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>View</th><th>What it shows</th></tr></thead>
+<tbody>
+<tr><td>Tension</td><td>Surface weight running in and pulling out against depth, with the band for friction and density, the safe operating load and the weak point lines.</td></tr>
+<tr><td>Cable head</td><td>Tension at the top of the tool string running in and pulling out.</td></tr>
+<tr><td>Stretch</td><td>Wire stretch running in and pulling out, and the tractor pull needed where the wire would go slack.</td></tr>
+<tr><td>Checks</td><td>Every coded check with its square (red, yellow, green, grey for information, white when it does not apply). See chapter 8.</td></tr>
+<tr><td>Winch notes</td><td>A table every 500 ft for the winch operator: the weights to watch and the limits. See 7.4.</td></tr>
+<tr><td>Jars and limits</td><td>How deep it goes, a weight read at surface, choosing a weak point, speed and pump rate on the way in, jar firing loads and passing the curves. See chapter 9.</td></tr>
+<tr><td>Sensitivity</td><td>The answer with one or two inputs changed over a list of values. See 9.7.</td></tr>
+<tr><td>Real weights</td><td>Logged runs against the simulation, and what they say about the indicator, the stuffing box, the friction and the drag. See chapter 10.</td></tr>
+<tr><td>Well path</td><td>The path drawn in 3D and as a section, with the survey table.</td></tr>
+<tr><td>Table</td><td>The numbers at each depth worked out.</td></tr>
+</tbody></table></div>
+
+<h2 id="inputs">4. Inputs, units and defaults</h2>
+<p>Values in brackets are what a new simulation starts with, unless an admin has set the country’s defaults (4.8). Inputs are kept in field units and turned into metric for the engine (chapter 5.1).</p>
+
+<h3>4.1 Well</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Input</th><th>Unit</th><th>Meaning and rules</th></tr></thead>
+<tbody>
+<tr><td>Survey</td><td>ft, °, °</td><td>Measured depth, inclination, azimuth. Up to 2,000 stations, MD 0 to 60,000 ft, inclination 0 to 180°. Put in depth order; a station at 0 ft is added if missing; two different stations at one depth are refused. Import from Excel, CSV, text or LAS: columns are found by name (MD/depth, inc/devi/angle, azi/bearing), else the first three numbers of each row.</td></tr>
+<tr><td>Depth reference</td><td>top or bottom</td><td>Which end of the tool string the depth refers to [bottom]. With “bottom” the cable head is a string length above the depth.</td></tr>
+<tr><td>Casing and tubing</td><td>ft, in</td><td>Top, length, description, ID. The smallest ID at a depth is the bore used for the drag and the clearance. With no ID, the drag of the fluid and the OD check are left out (said in the assumptions).</td></tr>
+<tr><td>Fluids</td><td>ft, pcf, cP</td><td>Top, bottom, name, density (0 for gas), and optionally viscosity, a factor on the flow’s friction pressure (0.1 to 3), and a gas gravity (0.5 to 2). Where no fluid is given the well is taken as gas with no buoyancy.</td></tr>
+</tbody></table></div>
+
+<h3>4.2 Wire</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Input</th><th>Unit</th><th>Meaning and rules</th></tr></thead>
+<tbody>
+<tr><td>Size</td><td>in</td><td>Diameter. Fractions (3/16, 7/32, 1/4) or a size over 0.165 in mark it as braided line.</td></tr>
+<tr><td>MBL and % MBL</td><td>lb, %</td><td>Breaking strength, and the share used as the working limit, also called the safe operating load (SOL) [50 %].</td></tr>
+<tr><td>Weight in air</td><td>lb/kft</td><td>Blank for solid steel: worked out from the size (5.4). Must be typed for braided line.</td></tr>
+<tr><td>Stretch</td><td>ft/kft/klb</td><td>Feet of stretch per 1,000 ft of wire per 1,000 lb. Blank for solid steel: from E = 200 GPa (5.4).</td></tr>
+<tr><td>Weight in water</td><td>lb/kft</td><td>Blank: 6850/7850 of the weight in air for steel, 0.827 for braided line.</td></tr>
+<tr><td>Highest temperature, smallest sheave</td><td>°F, in</td><td>The temperature is checked against the bottom temperature (T7).</td></tr>
+</tbody></table></div>
+
+<h3>4.3 Tool string</h3>
+<p>Each part has its name, type, OD, ID, fishing necks, connections, length and weight in air, as on the Tool String Diagram. For the simulation, a selected part can also have: <b>Friction the rollers take off</b> (%, roller stems and wheeled parts), <b>Side force</b> (lb pushing it to the wall: sticking, magnets) and, on a jar, <b>Jar fires at, low / High</b> (lb). A part with no OD floats by its weight as if it were steel and is left out of the bore check.</p>
+
+<h3>4.4 Operation</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Input</th><th>Unit</th><th>Meaning [start value]</th></tr></thead>
+<tbody>
+<tr><td>SIWHP</td><td>psi</td><td>Wellhead pressure; 0 when there is none. It pushes the wire out with a force equal to pressure × wire area.</td></tr>
+<tr><td>Depth</td><td>ft</td><td>Target depth [blank: survey TD]. Deeper than the survey, the last direction carries on (said).</td></tr>
+<tr><td>Stuffing box, in / out</td><td>lb</td><td>Friction of the stuffing box or grease head [44 / 44]. Running in it holds the string up; pulling out it adds to the reading.</td></tr>
+<tr><td>Weak point low / high</td><td>lb</td><td>Rated weak point window at the cable head.</td></tr>
+<tr><td>Winch pull</td><td>lb</td><td>What the winch can pull [blank: not checked].</td></tr>
+<tr><td>Tension margin</td><td>lb</td><td>Lowest tension wanted on the wire running in [100].</td></tr>
+</tbody></table></div>
+
+<h3>4.5 Speed, flow and temperature</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Input</th><th>Unit</th><th>Meaning [start value]</th></tr></thead>
+<tbody>
+<tr><td>Speed, in / out</td><td>ft/min</td><td>Line speed [100 / 100]. Matters only with a fluid and a bore.</td></tr>
+<tr><td>Flow, in / out</td><td>bpm</td><td>+ pumped down, − producing up [0].</td></tr>
+<tr><td>Fluid viscosity</td><td>cP</td><td>Used where a fluid has none of its own [1].</td></tr>
+<tr><td>Tractor pull, in</td><td>lb</td><td>Pull of a tractor running in [0].</td></tr>
+<tr><td>Surface / bottom temperature</td><td>°F</td><td>Bottom is at the end of the survey. With both, the temperature is linear in TVD; it adds heat stretch, reduces the weak point and is needed for gas density.</td></tr>
+<tr><td>Conditions by depth</td><td>rows</td><td>Speed, wellhead pressure, flow and tractor from the row above down to each depth, running in and pulling out separately (pumping down). With rows, they replace the single figures above.</td></tr>
+</tbody></table></div>
+
+<h3>4.6 Friction and band</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Input</th><th>Meaning [start value]</th></tr></thead>
+<tbody>
+<tr><td>Wire, in / out</td><td>Coulomb friction factor of the wire on the wall running in and pulling out [0.30 / 0.25].</td></tr>
+<tr><td>Tools, in / out</td><td>Friction factor of the tool string [0.30 / 0.25].</td></tr>
+<tr><td>Friction band</td><td>± % on all friction for the low and high lines of the band [10].</td></tr>
+<tr><td>Density band</td><td>± % on every fluid density for the band [5].</td></tr>
+<tr><td>Friction by depth (More inputs)</td><td>Rows of “down to”, in, out. With rows, they are used for the wire and the tools in place of the four figures.</td></tr>
+</tbody></table></div>
+
+<h3>4.7 More inputs</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Input</th><th>Meaning [start value]</th></tr></thead>
+<tbody>
+<tr><td>Weak point used</td><td>Share of the weak point that may be used when working [70 %].</td></tr>
+<tr><td>Drum crush from, caution ratio, high ratio</td><td>A change of tension is only judged when the higher tension passes this share of MBL [25 %]; then a ratio from 2 to 1 is moderate and from 3 to 1 is high.</td></tr>
+<tr><td>Wire is slack at</td><td>Tension at which the wire counts as slack [0 lb].</td></tr>
+<tr><td>Highest speed in</td><td>Where the search for the highest speed stops [300 ft/min].</td></tr>
+<tr><td>Eccentricity</td><td>0: string in the middle of the bore (most drag), 1: against the wall [0.75].</td></tr>
+<tr><td>Roughness</td><td>Of wire and pipe [0.00186 in].</td></tr>
+<tr><td>Force on the end, in / out</td><td>+ pulls down, − pushes up [0].</td></tr>
+<tr><td>Stretch by</td><td>True tension (pressure taken off) or effective tension [true].</td></tr>
+<tr><td>Gas density</td><td>Work out the gas density from pressure and temperature where a fluid has a gas gravity [off].</td></tr>
+<tr><td>Start at, step, finer from / to / step</td><td>The depths worked out: start [surface], step [82 ft], a finer range.</td></tr>
+<tr><td>Side force from / to</td><td>Where the side force on parts acts [all the way].</td></tr>
+<tr><td>Fluids pulling out</td><td>Other fluids pulling out than running in.</td></tr>
+<tr><td>Wellhead pressure by pump rate</td><td>Rows of bpm and psi, used to find the least pump rate.</td></tr>
+</tbody></table></div>
+
+<h3>4.8 Defaults</h3>
+<p>Every new job starts with the defaults of its country, set by an admin under <b>Defaults</b>, or with the app’s own (the values in brackets). They hold how a unit works, not what belongs to one well: stuffing box, bands, tension margin, speeds, viscosity, winch pull, surface temperature, weak point share, drum crush limits, slack, eccentricity, roughness, stretch mode, gas, step, highest speed, the weak point shares of MBL, the four friction factors and the % MBL. What you change on a simulation stays with it and its job: the job’s next simulation starts from its last one, and other jobs do not change.</p>
+
+<h2 id="model">5. The model</h2>
+<h3>5.1 Units</h3>
+<p>The engine works in metres, kilograms-force, degrees, m³/min and Pa·s. Conversions used:</p>
+<div class="f">1 ft = 0.3048 m          1 lb = 0.45359237 kgf        1 pcf = 16.018463 kg/m³
+1 bbl = 0.158987 m³        g = 9.80665 m/s²             1 cP = 0.001 Pa·s
+weight of line:  lb/kft × 0.45359237 / 0.3048 = kg per 1,000 m
+stretch:  ft/kft/klb × 5000 / (1000 × 0.45359237 × 9.80665) = m per 1,000 m per 5,000 N
+pressure force on the wire:  F = <i>p</i> × π<i>d</i>²/4   (psi × in² = lb, then to kgf)</div>
+
+<h3>5.2 The survey</h3>
+<p>For the tables and the drawings, TVD, north, east and dogleg are worked out by <b>minimum curvature</b> between stations:</p>
+<div class="f">cos β = cos(<i>I</i>₂ − <i>I</i>₁) − sin <i>I</i>₁ sin <i>I</i>₂ (1 − cos(<i>A</i>₂ − <i>A</i>₁))
+RF = (2/β) tan(β/2)      (1 when β is 0)
+ΔTVD = (ΔMD/2)(cos <i>I</i>₁ + cos <i>I</i>₂) RF
+ΔN = (ΔMD/2)(sin <i>I</i>₁ cos <i>A</i>₁ + sin <i>I</i>₂ cos <i>A</i>₂) RF      ΔE likewise with sin <i>A</i>
+dogleg = β (degrees) × 100 / ΔMD   ° per 100 ft</div>
+<p>A dogleg over 15° per 100 ft is flagged as a likely typing mistake. Inside the engine, inclination and azimuth at any depth are taken linearly between stations (the azimuth the short way round), and the well is cut into steps of 2 m. Each step uses the inclination at its middle, θ, and the rates of change of inclination and azimuth along it:</p>
+<div class="f">κ<sub>θ</sub> = Δθ / Δs        κ<sub>φ</sub> = Δφ · sin θ / Δs      (radians per metre)</div>
+<p>A job with no survey gets a rough path (vertical to half the depth of maximum deviation, built to it, then held; or vertical), and the assumptions say so.</p>
+
+<h3>5.3 The depths worked out</h3>
+<p>The answer is worked out at: the start depth; every survey station; the top and bottom of each casing or tubing item, and those depths plus the string length (the string entering and leaving each restriction); every step (82 ft, or the step asked for, and never finer than the depth ÷ 3,000); every point of the finer range (never finer than its length ÷ 500); and the target depth.</p>
+
+<h3>5.4 Wire weight and stretch</h3>
+<p>When the weight or stretch of solid steel wire is left blank they come from its diameter, with steel at 7,850 kg/m³ and E = 200 GPa:</p>
+<div class="f">area <i>A</i> = π<i>d</i>²/4
+weight in air  = <i>A</i> × 7850 × 1000   kg per 1,000 m
+weight in water = <i>A</i> × (7850 − 1000) × 1000
+stretch = 5000 / (<i>E A</i>) × 1000   m per 1,000 m per 5,000 N</div>
+<p>For 0.125 in wire this gives 41.8 lb/kft and about 2.8 ft/kft/klb. In a fluid of density ρ the wire weighs, per metre, a straight line between its weight in air and in fresh water:</p>
+<div class="f"><i>w</i>(ρ) = <i>w</i><sub>air</sub> − (<i>w</i><sub>air</sub> − <i>w</i><sub>water</sub>) × ρ / 1000      (never below 0)</div>
+
+<h3>5.5 The tool string at the cable head</h3>
+<p>The tension at the cable head is the sum, for every part, of its weight along the hole, its friction and the drag of the fluid on it, plus a tractor and a force on the end when given. Each part is placed at its own depth along the string.</p>
+<div class="f">weight in fluid   <i>w</i><sub>t</sub> = <i>W</i> − ρ × (π OD²/4) × <i>L</i>        (or <i>W</i> − ρ<i>W</i>/7850 when the OD is not known)
+along the hole     <i>w</i><sub>t</sub> cos θ
+friction           ± μ<sub>t</sub> |<i>w</i><sub>t</sub>| sin θ       (+ pulling out, − running in)
+rollers            μ<sub>t</sub> × (1 − rollers % / 100)
+side force         ± μ<sub>t</sub> × side force, between its depths
+T<sub>head</sub> = Σ (weight + friction + drag) + tractor (running in) + force on the end</div>
+<p>The friction of a part is the tool figure running in or out, or the friction by depth at its middle when rows are given. The tool string has no curve term: its parts are short and their side force is taken from their weight alone.</p>
+
+<h3>5.6 The wire, step by step</h3>
+<p>From the cable head up to surface, every 2 m step of wire adds to the tension. The side force per metre comes from the tension turning around the curve and the weight of the wire across the hole. When the hole builds, the pull lifts the wire to the high side and its weight pulls it to the low side, so the two partly cancel; a turn in azimuth adds at right angles:</p>
+<div class="f"><i>N</i> = √[ (<i>T</i> κ<sub>θ</sub> − <i>w</i> sin θ)² + (<i>T</i> κ<sub>φ</sub>)² ]          per metre
+Δ<i>T</i> = [ <i>w</i> cos θ ± μ<sub>w</sub> <i>N</i> + <i>f</i><sub>drag</sub> ] × Δ<i>s</i>         + pulling out, − running in</div>
+<p>With no weight (<i>w</i> = 0) over a curve this gives the capstan answer <i>T</i><sub>2</sub> = <i>T</i><sub>1</sub> e<sup>±μα</sup>, where α is the angle turned; the engine’s tests check this. The friction factor is the wire figure in or out, or the row of friction by depth that holds at that depth, times the friction factor of the band.</p>
+<p>The lowest tension anywhere on the wire, and where, is kept for each depth: it is how a slack wire is found below surface, in a steep or pumped section, even when the indicator still reads weight.</p>
+
+<h3>5.7 At surface</h3>
+<div class="f">running in:   <i>W</i><sub>in</sub> = <i>T</i><sub>top</sub> − <i>F</i><sub>p</sub> − SBF<sub>in</sub>
+pulling out:  <i>W</i><sub>out</sub> = <i>T</i><sub>top</sub> − <i>F</i><sub>p</sub> + SBF<sub>out</sub>
+<i>F</i><sub>p</sub> = wellhead pressure × π<i>d</i>²/4</div>
+<p><i>W</i> is what the weight indicator should read. When <i>W</i><sub>in</sub> is 0 or less the string does not go in on its own against the pressure and the stuffing box: more stem weight is needed.</p>
+
+<h3>5.8 Stretch</h3>
+<div class="f">ε = (<i>T</i> − <i>p A</i>) × <i>k</i> + 7×10⁻⁶ × (temperature − surface temperature)
+<i>k</i> = stretch figure ÷ (1000 × 5000)   per newton        stretch = Σ ε Δ<i>s</i> over the wire</div>
+<p>With <b>true tension</b> the pressure in the well (wellhead pressure plus the fluid column, less the pressure the flow loses) times the wire area is taken off the tension; with <b>effective tension</b> it is not. The heat term is 7×10⁻⁶ per °F above the surface temperature.</p>
+
+<h3>5.9 Temperature and the weak point</h3>
+<div class="f">temperature = surface + (bottom − surface) × TVD / TVD at the end of the survey
+weak point at depth = rating × (1 − 0.0005 × max(0, temperature − 70 °F))</div>
+<p>That is 0.5 % less for each 10 °F over 70 °F (9 % less at 250 °F). Without both temperatures nothing is reduced and no heat stretch is added.</p>
+
+<h3>5.10 The band</h3>
+<p>The whole calculation is run twice more: once with all friction lower by the friction band and all densities lower by the density band, and once with both higher. At each depth the lower and higher of the two give the band drawn on the Tension view and written in the .rpr file. The high line pulling out is checked against the working limit.</p>
+
+<h2 id="fluid">6. Fluid, pressure and drag</h2>
+<h3>6.1 The fluid column</h3>
+<p>Each 2 m step takes the fluid that covers its middle. The hydrostatic pressure is built down the TVD:</p>
+<div class="f"><i>p</i>(<i>z</i>) = wellhead pressure + Σ ρ<sub>i</sub> <i>g</i> ΔTVD<sub>i</sub> − flow loss above <i>z</i></div>
+<h3>6.2 Gas density</h3>
+<p>With <b>Gas density</b> on, both temperatures given and a gas gravity γ on the fluid, its density is worked out at each step from the pressure there and the temperature, by Sutton’s pseudo-critical properties and the Dranchuk and Abou-Kassem z factor (found by bisection between 0.15 and 3.5):</p>
+<div class="f"><i>T</i><sub>pc</sub> = 169.2 + 349.5γ − 74γ²  °R        <i>p</i><sub>pc</sub> = 756.8 − 131γ − 3.6γ²  psia
+<i>T</i><sub>r</sub> = <i>T</i>/<i>T</i><sub>pc</sub>   <i>p</i><sub>r</sub> = <i>p</i>/<i>p</i><sub>pc</sub>   ρ<sub>r</sub> = 0.27 <i>p</i><sub>r</sub> / (<i>z T</i><sub>r</sub>)
+ρ = <i>p</i> × 28.97 γ / (<i>z</i> × 10.7316 × <i>T</i>)   lb/ft³     (gas viscosity 0.02 cP)</div>
+
+<h3>6.3 Friction factor of the flow</h3>
+<p>Flow is in the annulus between the wire or part (diameter <i>d</i>) and the bore <i>H</i>, with hydraulic diameter <i>D</i><sub>h</sub> = <i>H</i> − <i>d</i>. The Darcy friction factor is laminar below Re 2,300 and by Haaland’s formula above:</p>
+<div class="f">Re = ρ |<i>v</i>| <i>D</i><sub>h</sub> / μ
+<i>f</i> = 64/Re                                          Re &lt; 2300
+1/√<i>f</i> = −1.8 log₁₀[ (ε/<i>D</i><sub>h</sub> / 3.7)<sup>1.11</sup> + 6.9/Re ]             Re ≥ 2300</div>
+<p>The fluid’s own factor multiplies the result. A string off the middle of the bore loses less pressure; the Haciislamoglu turbulent correlation is used, with <i>e</i> the eccentricity and <i>k</i> = <i>d</i>/<i>H</i>:</p>
+<div class="f">C<sub>e</sub> = 1 − 0.048 <i>e k</i><sup>0.8454</sup> − (2/3) <i>e</i>² <i>k</i><sup>0.1852</sup> + 0.285 <i>e</i>³ <i>k</i><sup>0.2527</sup></div>
+
+<h3>6.4 Drag on the wire</h3>
+<p>With pump rate <i>Q</i> (+ down) and line speed <i>V</i> (+ down), the fluid speed in the annulus is <i>v</i> = <i>Q</i> / [π(<i>H</i>² − <i>d</i>²)/4]. The drag per metre of wire, + down, is the shear on its surface (the wire’s own speed counts at half, as the fluid next to it moves with it), the pressure the flow loses acting on its section, and the viscous drag of the wire moving through the fluid:</p>
+<div class="f"><i>f</i><sub>drag</sub> = (<i>f</i>/8) ρ |<i>v</i>| (<i>v</i> − 0.5<i>V</i>) π<i>d</i>  +  <i>f</i> ρ <i>v</i>|<i>v</i>| / (2<i>D</i><sub>h</sub>) × π<i>d</i>²/4  −  2πμ<i>V</i> / ln(<i>H</i>/<i>d</i>)</div>
+
+<h3>6.5 Drag on a part</h3>
+<div class="f"><i>A</i><sub>t</sub> = π<i>d</i>²/4    <i>A</i><sub>a</sub> = π<i>H</i>²/4 − <i>A</i><sub>t</sub>
+<i>v</i><sub>a</sub> = (<i>Q</i> − <i>V A</i><sub>t</sub>)/<i>A</i><sub>a</sub>     (fluid moved aside by the part)      <i>v</i><sub>r</sub> = <i>v</i><sub>a</sub> − <i>V</i>
+τ<sub>wall</sub> = (<i>f</i>/8) ρ <i>v</i><sub>a</sub>|<i>v</i><sub>a</sub>|       τ<sub>part</sub> = (<i>f</i>/8) ρ <i>v</i><sub>r</sub>|<i>v</i><sub>r</sub>|
+Δ<i>p</i>/<i>L</i> = (τ<sub>wall</sub> π<i>H</i> + τ<sub>part</sub> π<i>d</i>) / <i>A</i><sub>a</sub> × C<sub>e</sub>
+drag = (τ<sub>part</sub> C<sub>e</sub> π<i>d L</i> + Δ<i>p</i>/<i>L</i> × <i>L A</i><sub>t</sub>) × (0.64 when the fluid passes it upwards)
+ends of the largest part:  0.5 ρ <i>v</i><sub>r</sub>|<i>v</i><sub>r</sub>| <i>A</i><sub>t</sub>   (× 0.64 upwards)</div>
+<p>The factor 0.64 for flow passing upwards and the 0.5 share of the line speed felt by the fluid are fixed figures of the model, set when it was correlated. The drag of the fluid is left out where no casing or tubing ID is known.</p>
+
+<h3>6.6 Pressure lost to the flow</h3>
+<div class="f">loss per step = <i>f</i> ρ <i>v</i>|<i>v</i>| / (2<i>D</i><sub>h</sub>) × Δ<i>s</i></div>
+<p>It lowers the pressure along the wire (Pressure chart, true-tension stretch) and is added up from surface down.</p>
+
+<h2 id="results">7. Results</h2>
+<h3>7.1 At each depth</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Result</th><th>How it is found</th></tr></thead>
+<tbody>
+<tr><td>Running in, pulling out</td><td>Surface weights <i>W</i><sub>in</sub> and <i>W</i><sub>out</sub> (5.7).</td></tr>
+<tr><td>Cable head in / out</td><td><i>T</i><sub>head</sub> of 5.5 each way.</td></tr>
+<tr><td>Stretch in / out</td><td>5.8.</td></tr>
+<tr><td>Lowest tension in / out, and where</td><td>The smallest tension met while integrating the wire.</td></tr>
+<tr><td>Tractor pull needed</td><td>max(0, −lowest tension running in).</td></tr>
+<tr><td>Slack at the head</td><td>Surface weight running in with no tension at the cable head: the wire alone.</td></tr>
+<tr><td>Safe operating load reading</td><td>SOL − max(0, <i>F</i><sub>p</sub> − SBF<sub>out</sub>): the indicator reading that puts the working limit on the top of the wire.</td></tr>
+<tr><td>Pull at the head at the SOL</td><td>The cable head tension that gives that reading pulling out, found by the secant method (12 steps, to 0.02 kgf).</td></tr>
+<tr><td>Weak point here, and readings to pull it</td><td>The rating reduced for heat at the cable head (5.9); and the surface weights that put 70 % (the share used) of the low, all of the low, and the high weak point on the cable head.</td></tr>
+</tbody></table></div>
+
+<h3>7.2 The four figures and the warnings</h3>
+<p><b>Highest pull, pulling out</b> is the largest <i>W</i><sub>out</sub> over all depths, also as a % of the working limit. <b>At depth</b> is the surface weight at the target depth. <b>Lowest, running in</b> is the smallest <i>W</i><sub>in</sub>. <b>Working limit</b> is MBL × % MBL. Warnings:</p>
+<ul>
+<li><span class="r">Danger</span>: the string does not go in on its own (it weighs less than the pressure force plus the stuffing box), or the wire goes slack at surface down to a depth; the wire goes slack downhole; pulling out needs more than the working limit; the largest OD does not pass a bore above the target depth.</li>
+<li><span class="y">Warning</span>: pulling out needs over 85 % of the working limit; with the friction higher by the band it passes the limit; the pull at the cable head passes the weak point low; values from real runs give less than the plan.</li>
+</ul>
+
+<h3>7.3 Assumptions</h3>
+<p>Always listed beside the answer: where the well came from, the working limit, the start depth, values from real runs, friction by depth, other fluids out, gas density, stretch mode, wire weight or stretch worked out for steel, braided line in water at 82.7 %, the survey extended below its end, no fluid (gas), fluids not covering the depth, no ID (no drag, no bore check), parts that would float by their OD and weight, the weak point reduction, a dogleg over 15°/100 ft, and parts with no OD.</p>
+
+<h3>7.4 Winch notes</h3>
+<p>Rows at the string length, every 500 ft and the target depth. Columns: running in, pulling out, the safe operating load reading, the readings that pull 70 % of the low weak point, the low and the high weak point, stretch in and out, cable head in and out, and the cable head pull at the SOL. Readings over the SOL are red.</p>
+
+<h3>7.5 Least string weight and weak point window</h3>
+<p><b>Least string weight</b>: every part’s weight is scaled by one factor, found by bisection (24 steps), to the lightest string that keeps the tension on the wire at or above the tension margin running in at every depth and the reading above 0. When a pumped string runs as it is, only lighter ones are searched. <b>Weak point window</b>: at least 1.25 × the highest cable head pull pulling out, and at most the working limit less the wire’s own share of the pull at the target depth.</p>
+
+<h2 id="checks">8. Checks</h2>
+<p>Each check has a code, a square and its text, in the order of the report. Any red makes the status <span class="r">Stop</span>; any yellow makes it <span class="y">Caution</span>. “Share” is the weak point used (70 %), <i>W</i> the string weight in air.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Code</th><th>What</th><th>Rule</th></tr></thead>
+<tbody>
+<tr><td>B1</td><td>Running in reaches the target depth</td><td><span class="r">Red</span> when the wire goes slack (lowest tension ≤ slack figure), the string does not go in against pressure and stuffing box, or the reading passes the SOL.</td></tr>
+<tr><td>B2</td><td>Pulling out comes back</td><td><span class="r">Red</span> over the SOL or over the weak point at the head; <span class="y">yellow</span> over the share of the weak point.</td></tr>
+<tr><td>C1</td><td>Lowest tension on the wire</td><td><span class="r">Red</span> ≤ slack figure; <span class="y">yellow</span> under the tension margin.</td></tr>
+<tr><td>C6</td><td>Least overpull pulling out</td><td>At each depth the smaller of (share × weak point − head pull) and (head pull at SOL − head pull). <span class="r">Red</span> ≤ 0; <span class="y">yellow</span> under 1.5 × <i>W</i>.</td></tr>
+<tr><td>TR1</td><td>Tractor</td><td>Needed pull = max(tractor given − lowest tension) + slack figure; <span class="r">red</span> when more than given.</td></tr>
+<tr><td>PD1</td><td>Pumping down</td><td>Shown when pumped; red when it does not reach depth.</td></tr>
+<tr><td>F1</td><td>Producing well</td><td>The production rate that stops the string running in, by bisection up to 60 bpm, with the fluid at full drag. Needs a fluid and an ID.</td></tr>
+<tr><td>MD1</td><td>Overpull to the SOL at depth</td><td>Red ≤ 0. Then as % of <i>W</i>: <span class="r">red</span> under 75 %, <span class="y">yellow</span> under 150 %.</td></tr>
+<tr><td>—</td><td>Winch pull</td><td>Red when the winch pulls less than the SOL reading.</td></tr>
+<tr><td>MD2</td><td>Overpull to the share of the weak point</td><td>As MD1.</td></tr>
+<tr><td>MD4</td><td>Stretch at depth</td><td>Information.</td></tr>
+<tr><td>F2</td><td>Change of flow</td><td>Production that lifts the string at depth.</td></tr>
+<tr><td>T1–T3</td><td>String weight</td><td>Least weight to go in = pressure force + SBF in + buoyancy of the string at surface; red when <i>W</i> is not more.</td></tr>
+<tr><td>T5</td><td>String against weak point</td><td><i>W</i> as % of the low weak point.</td></tr>
+<tr><td>T6</td><td>Clearance</td><td><span class="r">Red</span> when largest OD ≥ smallest bore; <span class="y">yellow</span> under 0.125 in.</td></tr>
+<tr><td>T7</td><td>Temperature</td><td>Red over the wire’s highest temperature.</td></tr>
+<tr><td>T8, T9</td><td>Pressure at the string; cable head tension split</td><td>Weight, friction, fluid, end force and tractor.</td></tr>
+<tr><td>T10</td><td>Passing the curves</td><td>9.6.</td></tr>
+<tr><td>J1</td><td>Jar firing load</td><td>Red when it needs more than the SOL reading or the weak point.</td></tr>
+<tr><td>C2</td><td>Highest tension on the wire</td><td><i>W</i><sub>out</sub> + max(0, <i>F</i><sub>p</sub> − SBF<sub>out</sub>); <span class="r">red</span> over the limit, <span class="y">yellow</span> over 85 %.</td></tr>
+<tr><td>C3</td><td>Drum crush, in to out</td><td>Largest change from running in to pulling out, ratio out/in, judged as in 4.7.</td></tr>
+<tr><td>C4</td><td>Drum crush, working a stuck string</td><td>From slack at the head to the smaller of the 70 % weak point reading and the SOL reading.</td></tr>
+<tr><td>C5</td><td>Force on the wire</td><td>Weight, friction, fluid of the wire.</td></tr>
+<tr><td>WP1–WP3</td><td>Pulling the weak point</td><td>Tension on the wire to pull the high (or low) weak point at depth; <span class="r">red</span> ≥ 100 % MBL, <span class="y">yellow</span> over % MBL; and the drum crush ratio to pulling out free.</td></tr>
+</tbody></table></div>
+
+<h2 id="extra">9. Jars and limits, sensitivity</h2>
+<h3>9.1 How deep it goes</h3>
+<p>Down the survey, each depth is tried: does the reading stay above 0 running in, does the wire stay above the slack figure, does pulling out stay under the SOL reading? At the first that fails, the depth is found by bisection (12 steps) and the reason given.</p>
+<h3>9.2 A weight read at surface</h3>
+<p>For a stuck string: type the reading, the depth and whether pulling out or slacking off. The cable head tension that gives that reading is found (secant method). The answer gives the pull at the cable head, at the bottom of the string (the head pull less what hangs above), the stretch, the head pull as % of the low weak point, and the top tension (reading + pressure force ∓ stuffing box) as % of the SOL.</p>
+<h3>9.3 Choosing a weak point</h3>
+<p>The weak point should let the wire work to the working share of MBL [50 %] and part before the break share [80 %]. For each share, the top tension is set to that share of MBL, the pressure force over the stuffing box is taken off, and the cable head tension that gives it is found. Both are divided by the heat reduction at depth to give the rating to pick, which is checked against the weak point given.</p>
+<h3>9.4 Speed and pump rate on the way in</h3>
+<p>At every 500 ft: the highest speed before the wire goes slack (bisection, 12 steps, up to the highest speed in), and the least pump rate that keeps it tight (1 to 20 bpm, refined in 6 steps), using the wellhead pressure by pump rate table when given (linear between rows).</p>
+<h3>9.5 Jars</h3>
+<p>For a jar set to fire at <i>J</i> lb, the cable head pull is <i>J</i> plus the weight and friction of the parts between the cable head and the jar; the indicator reading is the surface weight pulling out with that head pull. Low and high settings each give a reading.</p>
+<h3>9.6 Passing the curves</h3>
+<p>The string is split into rigid lengths at each knuckle joint. A straight bar of length <i>L</i> in a curve that turns through angle β takes up, across the hole, the middle offset of its arc:</p>
+<div class="f">offset = <i>L</i>² / (8<i>R</i>) = <i>L</i> β / 8        (<i>R</i> = <i>L</i>/β)</div>
+<p>It is compared, every quarter of the length down the well, with the clearance (smallest bore over the bar less its largest OD). The tightest place is reported. Steel strings bend; this is a warning for stiff or close-fitting strings, shown as information.</p>
+<h3>9.7 Sensitivity</h3>
+<p>Change one input over up to 10 values, and optionally a second over up to 5: depth, friction in, friction out, wellhead pressure, fluid density, flow in, speed in, string weight (scaled), force on the end, or breaking strength. Each row gives how deep it goes, the lowest reading in, the lowest tension, the highest pull out and its % of MBL, the head tension in at depth and the overpull to the SOL.</p>
+
+<h2 id="real">10. Real weights</h2>
+<p>After a run, the logged weights are compared with the simulation to learn the indicator’s scale, the stuffing box, the friction and the drag. Nothing changes until you apply it, and the planned values stay beside it.</p>
+<h3>10.1 Reading the logs</h3>
+<p>Add winch files (Lineminder, Benchmark 2K backup, DLOG or HOISLOG, CSV or text; several are joined) and, if pumping down, pump files. Readings are put into 100 ft bins for each way. In each bin the middle speed is found and readings more than max(25 ft/min, 30 %) away from it (speeding up, slowing, jarring, stops) are left out; a bin needs 3 readings and gives the middle depth, weight, speed and pump rate. Up to 12 runs and 5,000 points are kept. The simulated weight for a point uses its own speed (to 10 ft/min) and, when logged, its own pump rate (to 0.5 bpm) and pressure.</p>
+<h3>10.2 Straight hole first</h3>
+<p>Above the kick-off (first inclination over 5°) and below 600 ft, friction hardly matters. With at least 6 points over 500 ft, least squares fits the reading <i>R</i> to the simulated weight <i>S</i>:</p>
+<div class="f"><i>R</i> = <i>k S</i> + <i>b</i> + <i>s</i> × (−1 running in, +1 pulling out)
+<i>k</i>: indicator scale (only over 2,000 ft of straight hole, else 1)
+<i>b</i>: zero      <i>s</i>: half the difference the stuffing box makes (only with both ways logged)
+stuffing box = (SBF<sub>in</sub> + SBF<sub>out</sub>)/2 + <i>s</i>/<i>k</i></div>
+<p>The fit is run again without readings more than max(20 lb, 4 × the middle error) off the line. It is accepted when 0.7 ≤ <i>k</i> ≤ 1.3, |<i>b</i>| ≤ 600 lb and the RMS error is at most 120 lb. A scale far from 1 points to the load cell, the sheave angle or the line weight, and is never put into the friction. A log cannot tell a wrong load cell from a wrong line weight, nor the zero from the wellhead pressure.</p>
+<h3>10.3 Friction, then drag</h3>
+<p>Below the kick-off plus 100 ft, with the scale, zero and stuffing box taken out of the readings, the friction out and then in is the value from 0 to 0.5 that gives the smallest RMS error (a look every 0.05, then a golden-section search). Pumped points are left out. A value at 0 or 0.5 is a limit, not a finding, and is not used. With a pump log, the drag factor on the fluids is then found the same way from 0.2 to 2.6, with the friction found in its place.</p>
+<h3>10.4 What it shows</h3>
+<p>For each run: the scale, zero, stuffing box, friction in and out, drag and their errors before and after; reading less simulated by part of the well (upper and lower straight hole, build, horizontal from 80°). For three runs or more, <b>each run predicted from the others</b>: the middle values of the other runs applied to it, so you see what they are worth on a run they have not seen. Advice in words points to a scale off by more than 5 %, a zero over 100 lb, a friction that changes run to run by more than 0.12, and runs that came out under the weight really read.</p>
+<h3>10.5 Applying and keeping</h3>
+<p><b>Put it on this simulation</b> sets friction, stuffing box and drag only (never the scale or zero, which belong to the indicator), keeps the planned values and shows the planned highest pull: use the planned weight for the limits. <b>Keep</b> saves each run’s values by line (size and grade), unit and field. <b>Learned from real runs</b> shows, from three runs up, the middle value and range for this line, unit and field, then wider groups; a copied simulation’s runs count once. An admin can make them the country’s defaults.</p>
+
+<h2 id="files">11. Files in and out</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>File</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>Survey (Excel, CSV, text, LAS)</td><td>Read on Well Data, the simulation’s well or the job’s Preparation; ft or m.</td></tr>
+<tr><td>Benchmark logs</td><td>2K board backup (spaces or commas), DLOG and HOISLOG, read line by line by their shape, so the sign written against depths from 1,000 ft is read. English or metric, lb or kgf, dates and midnight handled.</td></tr>
+<tr><td>Pump logs</td><td>Time and rate columns (and pressure), found by name. Several pumps are added every 10 s (rates summed, highest pressure). Dates month or day first, whichever falls on the winch log; a clock shift in minutes can be added.</td></tr>
+<tr><td>.rpr</td><td>The winch monitor overlay: a 128-byte header and one 28-byte record per depth (depth in mm; running in, pulling out and their low and high band lines in grams).</td></tr>
+<tr><td>.zcz</td><td>Cerberus portable job, in and out: well, survey, casing, line, tool string, fluids, conditions by depth and limits. Every name written ends in “(SLK Ops)” so nothing of the same name is replaced on import. What could not be read or written is listed.</td></tr>
+</tbody></table></div>
+
+<h2 id="report">12. The report</h2>
+<p><b>Report</b> asks which parts go in and remembers the choice. The cover with the status, the summary figures and every stop and caution is always in it. Every page carries the NESR logo, “Deployment Simulation”, the engine version, the project and when it was prepared. Parts: reaching depth; working at depth; tools and wire; least string weight and weak point window; the tool string on the QAF14010 Tool String Diagram sheet; contingencies (pulling the weak point); jar activation; deepest point, weak point, speed, pump rate and curves; a weight read at surface; charts (surface weight with the limits, cable head, stretch and tractor, pressure and side force, tension along the wire, fluid speed, lowest tension and overpull, well path, sensitivity, real weights); the winch operator’s notes; the input data; and the tension, cable head and stretch tables. Parts with nothing to print are marked.</p>
+
+<h2 id="examples">13. Worked examples</h2>
+<h3>13.1 By hand: a vertical gas well</h3>
+<p>10,000 ft vertical, gas (no buoyancy), no pressure, 0.125 in steel wire (41.8 lb/kft, 2.8 ft/kft/klb), a 150 lb stem, stuffing box 44 lb each way. With no curve there is no friction, so:</p>
+<div class="f">wire weight      = 41.8 × 10 = 418 lb
+cable head       = 150 lb
+running in       = 150 + 418 − 0 − 44 = 524 lb
+pulling out      = 150 + 418 − 0 + 44 = 612 lb
+stretch          ≈ 2.8 × 10 × (150 + 418/2)/1000 = 2.8 × 10 × 0.359 = 10.1 ft
+% of limit       = 612 / (2700 × 50 %) = 45.3 %</div>
+<p>The app gives 524 lb, 612 lb, 10 ft and 45.3 %.</p>
+
+<h3>13.2 With the app: a deviated well with brine and pressure</h3>
+<p>Vertical to 3,000 ft, built to 45° at 5,000 ft, held to 8,000 ft; 3-1/2 in tubing (2.992 in ID); brine 64 pcf; SIWHP 1,500 psi; 0.125 in wire, MBL 2,700 lb; string of rope socket 8 lb, stem 90 lb, spang jar 30 lb and a 2.7 in gauge cutter 8 lb (136 lb, 17 ft); weak point 900 to 1,100 lb; friction 0.30 in, 0.25 out; other inputs as started.</p>
+<div class="scroll"><table>
+<thead><tr><th>At 8,000 ft</th><th class="n">Running in</th><th class="n">Pulling out</th></tr></thead>
+<tbody>
+<tr><td>Parts’ weight along the hole</td><td class="n">85 lb</td><td class="n">85 lb</td></tr>
+<tr><td>Parts’ friction</td><td class="n">−26 lb</td><td class="n">+21 lb</td></tr>
+<tr><td>Parts’ fluid drag (moving at 100 ft/min)</td><td class="n">−4 lb</td><td class="n">+7 lb</td></tr>
+<tr><td>Cable head tension</td><td class="n">56 lb</td><td class="n">113 lb</td></tr>
+<tr><td>Wire weight along the hole</td><td class="n">251 lb</td><td class="n">251 lb</td></tr>
+<tr><td>Wire friction</td><td class="n">−46 lb</td><td class="n">+63 lb</td></tr>
+<tr><td>Wire fluid drag</td><td class="n">−0.5 lb</td><td class="n">+0.5 lb</td></tr>
+<tr><td>Pressure force (1,500 psi × 0.01227 in²)</td><td class="n">−18 lb</td><td class="n">−18 lb</td></tr>
+<tr><td>Stuffing box</td><td class="n">−44 lb</td><td class="n">+44 lb</td></tr>
+<tr><td><b>Weight indicator</b></td><td class="n"><b>198 lb</b></td><td class="n"><b>454 lb</b></td></tr>
+<tr><td>Stretch</td><td class="n">2.3 ft</td><td class="n">5.1 ft</td></tr>
+</tbody></table></div>
+<p>Status: <span class="y">Caution</span>. C1 is yellow: the lowest tension is 56 lb, at 5,068 ft with the string at 5,085 ft, under the 100 lb margin asked for (the wire is lightest at the bottom of the build). C4 is yellow: working a stuck string, the reading goes from 154 lb (slack at the head) to 1,083 lb, 7.0 to 1. WP2 is yellow: pulling the high weak point puts 1,655 lb on the wire, 61 % of MBL, over the 50 % SOL. Everything else is green: highest pull 454 lb (34 % of the limit), overpull to the SOL 736 lb, clearance 0.292 in, and the 17 ft string passes the curve with 0.170 in of offset. The least string weight that keeps 100 lb on the wire is 226 lb; the weak point window is 164 to 1,009 lb; production of 1.7 bpm would stop the string at depth.</p>
+
+<h2 id="limits">14. What the method does not do</h2>
+<ul>
+<li>It is a soft-string model: no bending stiffness, no buckling, no tool string stiffness in the curves (9.6 is only a check).</li>
+<li>Friction is one Coulomb figure per way (or per depth); it does not change with speed, temperature or how long the string has been still. Use Real weights to learn it for your lines and fields.</li>
+<li>Flow is steady. Surges, gas expansion during the run and two-phase flow are not modelled.</li>
+<li>The wellhead pressure acts at surface and in the stretch; the fluid in the well is static apart from the pump or production rate given.</li>
+<li>Drum crushing is judged by tension ratios only; the drum, spooling and layers are not modelled.</li>
+<li>Results are as good as the survey, the IDs, the fluids and the friction typed. Read the assumptions every time.</li>
+</ul>
+<div class="note"><b>Planning Aid.</b> Calculation performed and correlated to standard models: soft-string tension with the capstan relation, minimum curvature survey, Darcy flow friction with Haaland’s formula and the Haciislamoglu eccentricity correction, Sutton and Dranchuk–Abou-Kassem gas density, and checked against cases worked by hand. It does not replace the job program or the operator’s judgement.</div>
+
+<h2 id="glossary">15. Glossary</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Term</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>Cable head</td><td>The top of the tool string, where the wire is tied on (rope socket).</td></tr>
+<tr><td>Effective tension</td><td>Tension with buoyancy taken as reduced weight; the true tension is this less the pressure times the wire area.</td></tr>
+<tr><td>MBL</td><td>Minimum breaking load of the wire.</td></tr>
+<tr><td>SOL, working limit</td><td>MBL × % MBL: the most the top of the wire should carry.</td></tr>
+<tr><td>Overpull</td><td>Extra pull available at the cable head before a limit.</td></tr>
+<tr><td>SBF</td><td>Stuffing box (or grease head) friction.</td></tr>
+<tr><td>Slack</td><td>No tension (or under the slack figure) in the wire: the string stops going down.</td></tr>
+<tr><td>Soft string</td><td>A model of the wire as a flexible cable lying in the well’s path.</td></tr>
+<tr><td>Weak point</td><td>The rated release at the cable head; reduced with heat.</td></tr>
+</tbody></table></div>
+<p class="cap">NESR Operation Hub · Deployment Simulation manual · engine 1.1.0, app release 6z.89.</p>
+</main>
+</body>
+</html>
