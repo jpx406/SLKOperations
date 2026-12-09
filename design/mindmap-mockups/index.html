@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mind map mockups</title>
+<style>
+  :root {
+    --bg: #f4f6f8; --surface: #ffffff; --ink: #0b121a; --muted: #5b6470; --rule: #d5dae0; --panel: #eef1f4;
+    --lime: #9fae00; --lime-bg: #f3f7cf; --amber: #b26b00; --amber-bg: #fff4d6; --red: #c62828; --red-bg: #fdecec;
+    --b1: #1565c0; --b2: #2e7d32; --b3: #b26b00; --b4: #c62828; --b5: #6a1b9a; --b6: #00838f;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0b121a; --surface: #121b25; --ink: #e8edf2; --muted: #9aa5b1; --rule: #2a3644; --panel: #18232f;
+    --lime: #c8d400; --lime-bg: #2a2f08; --amber: #f0a830; --amber-bg: #3a2a08; --red: #ff6b6b; --red-bg: #3a1414;
+    --b1: #5aa2f0; --b2: #5cc062; --b3: #f0a830; --b4: #ff6b6b; --b5: #b388eb; --b6: #4dd0e1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  header.page { padding: 24px 24px 8px; max-width: 1280px; margin: auto; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  header.page h1 { font-size: 22px; margin: 0; flex: 1; }
+  header.page p { margin: 4px 0 0; color: var(--muted); width: 100%; }
+  button.theme { border: 1px solid var(--rule); background: var(--surface); color: var(--ink); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  section.option { max-width: 1280px; margin: 16px auto 32px; padding: 0 24px; }
+  .opt-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
+  .opt-head h2 { margin: 0; font-size: 18px; }
+  .tag { font: 600 11px/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; text-transform: uppercase; color: var(--lime); background: var(--lime-bg); border-radius: 4px; padding: 4px 6px; }
+  .why { color: var(--muted); margin: 0 0 12px; max-width: 900px; }
+  .frame { background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; overflow: auto; }
+  .docbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--rule); font-size: 12px; color: var(--muted); }
+  .docbar b { color: var(--ink); font-size: 14px; }
+  .docbar .no { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .legend { display: flex; gap: 10px; margin-left: auto; }
+  .legend span { display: inline-flex; gap: 4px; align-items: center; }
+  .chip { display: inline-block; border-radius: 4px; padding: 1px 6px; font-weight: 600; font-size: 12px; white-space: nowrap; }
+  .chip.value { background: var(--panel); color: var(--ink); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .chip.limit { background: var(--amber-bg); color: var(--amber); }
+  .chip.stop { background: var(--red-bg); color: var(--red); }
+  svg text { fill: var(--ink); }
+
+  /* ---- Option B: radial / balanced ---- */
+  .radial { display: grid; grid-template-columns: 1fr auto 1fr; gap: 0 56px; align-items: center; padding: 28px 24px; position: relative; min-width: 980px; }
+  .radial svg.wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .radial .col { display: flex; flex-direction: column; gap: 18px; position: relative; z-index: 1; }
+  .radial .col.left { align-items: flex-end; text-align: right; }
+  .radial .root { position: relative; z-index: 1; background: var(--ink); color: var(--bg); border-radius: 999px; padding: 18px 28px; font-weight: 800; font-size: 20px; text-align: center; max-width: 220px; box-shadow: 0 0 0 6px var(--lime-bg), 0 0 0 8px var(--lime); }
+  .radial .branch { max-width: 360px; }
+  .radial .branch h3 { margin: 0 0 4px; font-size: 15px; display: inline-block; padding: 2px 0; border-bottom: 3px solid var(--c); }
+  .radial .branch ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .radial .branch li { font-size: 13px; }
+  .radial .branch .chips { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-left: 6px; }
+  .radial .col.left .branch .chips { margin: 0 6px 0 0; }
+
+  /* ---- Option C: cards (org chart) ---- */
+  .cards { padding: 20px; }
+  .cards .root { margin: 0 auto 0; width: max-content; max-width: 100%; background: var(--ink); color: var(--bg); border-radius: 10px; padding: 12px 22px; font-weight: 800; font-size: 18px; text-align: center; }
+  .cards .trunk { width: 2px; height: 18px; background: var(--rule); margin: 0 auto; }
+  .cards .rail { height: 2px; background: var(--rule); margin: 0 6%; }
+  .cards .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 0; }
+  .cards .card { position: relative; background: var(--surface); border: 1px solid var(--rule); border-top: 4px solid var(--c); border-radius: 10px; padding: 12px 14px; margin-top: 18px; }
+  .cards .card::before { content: ""; position: absolute; top: -22px; left: 50%; width: 2px; height: 18px; background: var(--rule); }
+  .cards .card header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .cards .num { width: 22px; height: 22px; border-radius: 50%; background: var(--c); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 800; flex: none; }
+  .cards h3 { margin: 0; font-size: 15px; }
+  .cards ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .cards li { font-size: 13px; padding-left: 12px; position: relative; }
+  .cards li::before { content: ""; position: absolute; left: 0; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--c); }
+  .cards .chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+  .cards .card.stop { background: var(--red-bg); }
+
+  @media (max-width: 720px) {
+    header.page, section.option { padding: 0 12px; }
+    .legend { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>Mind map: three looks to choose from</h1>
+  <button class="theme" type="button" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? '' : 'dark'">Light / dark</button>
+  <p>Same document in all three: an example work instruction (made-up content for the mockup). In each, values are grey chips, limits amber and stop-work conditions red, so the important numbers stand out. The mind map is also what the AI Agent reads to answer questions about the document.</p>
+</header>
+
+<section class="option">
+  <div class="opt-head"><span class="tag">Option A</span><h2>Logic chart: left to right, in procedure order</h2></div>
+  <p class="why">Like XMind's logic chart. The subject on the left; each topic in the order the document gives it, top to bottom, with curved connectors; details branch out to the right. Best for procedures (reading order is kept). Wide maps scroll sideways; on a phone it turns into an indented outline.</p>
+  <div class="frame"><div class="docbar"><b>Gauge run before slickline work</b><span class="no">SWI-GL-NESR-004 · Rev 2</span><span>Global · NESR</span><span class="legend"><span><i class="chip value">150 ft/min</i> value</span><span><i class="chip limit">max 200 lb</i> limit</span><span><i class="chip stop">stop</i> stop work</span></span></div><div id="logic"></div></div>
+</section>
+
+<section class="option">
+  <div class="opt-head"><span class="tag">Option B</span><h2>Balanced map: the subject in the middle</h2></div>
+  <p class="why">The classic mind map (MindNode, MindMeister). Topics on both sides of the subject, each with its colour on a curved branch line and an underline; details listed under it. The most "mind map" look and the fastest overview on a wide screen; on a phone the two sides stack.</p>
+  <div class="frame"><div class="docbar"><b>Gauge run before slickline work</b><span class="no">SWI-GL-NESR-004 · Rev 2</span><span>Global · NESR</span></div><div id="radial"></div></div>
+</section>
+
+<section class="option">
+  <div class="opt-head"><span class="tag">Option C</span><h2>Structure cards: top-down, numbered</h2></div>
+  <p class="why">An org-chart tree of cards: the subject on top, one numbered card per topic in document order, stop-work card tinted red. Reads like a dashboard and stays readable on a tablet or phone without scrolling sideways; less of a classic mind-map shape.</p>
+  <div class="frame"><div class="docbar"><b>Gauge run before slickline work</b><span class="no">SWI-GL-NESR-004 · Rev 2</span><span>Global · NESR</span></div><div id="cards"></div></div>
+</section>
+
+<script>
+// Example content for the mockup only (not a real NESR document). Chips: [text, kind] with kind value | limit | stop.
+const MAP = {
+  center: 'Gauge run',
+  branches: [
+    { label: 'Preparation', children: [
+      { label: 'Check tubing drift on the well data', chips: [['3-1/2 in tubing', 'value']] },
+      { label: 'Gauge cutter one size below drift', chips: [['2.72 in OD', 'value']] },
+      { label: 'Toolbox talk with the crew' },
+    ] },
+    { label: 'Equipment', children: [
+      { label: 'Tool string', chips: [['rope socket', 'value'], ['stem 5 ft', 'value'], ['spang jar', 'value']] },
+      { label: 'Pressure test the lubricator', chips: [['1.2 × SIWHP', 'limit']] },
+    ] },
+    { label: 'Running in', children: [
+      { label: 'Run-in speed', chips: [['max 150 ft/min', 'limit']] },
+      { label: 'Slow down near restrictions', chips: [['30 ft/min', 'value']] },
+      { label: 'Tag and record every set-down depth' },
+    ] },
+    { label: 'Stop the job', stop: true, children: [
+      { label: 'Two set-downs above target depth', chips: [['stop', 'stop']] },
+      { label: 'Over-pull above string weight', chips: [['> 200 lb', 'stop']] },
+      { label: 'H2S alarm', chips: [['stop', 'stop']] },
+    ] },
+    { label: 'Pulling out', children: [
+      { label: 'Pull-out speed', chips: [['max 200 ft/min', 'limit']] },
+      { label: 'Watch weight indicator' },
+    ] },
+    { label: 'After the run', children: [
+      { label: 'Inspect the cutter for marks' },
+      { label: 'Record the minimum ID in the job log' },
+      { label: 'Report to the SDM' },
+    ] },
+  ],
+};
+const COLORS = ['--b1', '--b2', '--b3', '--b4', '--b5', '--b6'];
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const chips = (c) => (c || []).map(([t, k]) => `<i class="chip ${k}">${esc(t)}</i>`).join(' ');
+
+// ---- A: logic chart, laid out with SVG -----------------------------------------------------------------------
+function drawLogic() {
+  const el = document.getElementById('logic');
+  const leafH = 34, gapB = 18, rootW = 150, bx = 230, bw = 170, lx = 470;
+  let y = 24; const rows = [];
+  MAP.branches.forEach((b, i) => { const h = Math.max(1, b.children.length) * leafH; rows.push({ b, i, y, h }); y += h + gapB; });
+  const H = y + 6, W = 1180, cy = H / 2;
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="display:block;min-width:${W}px">`;
+  s += `<rect x="20" y="${cy - 26}" width="${rootW}" height="52" rx="26" fill="${css('--ink')}"/><text x="${20 + rootW / 2}" y="${cy + 6}" text-anchor="middle" font-size="18" font-weight="800" style="fill:${css('--bg')}">${esc(MAP.center)}</text>`;
+  rows.forEach(({ b, i, y, h }) => {
+    const c = css(b.stop ? '--b4' : COLORS[i % COLORS.length]); const by = y + h / 2;
+    s += `<path d="M${20 + rootW} ${cy} C ${bx - 40} ${cy}, ${bx - 60} ${by}, ${bx} ${by}" fill="none" stroke="${c}" stroke-width="3"/>`;
+    s += `<rect x="${bx}" y="${by - 17}" width="${bw}" height="34" rx="8" fill="${css('--surface')}" stroke="${c}" stroke-width="2"/>`;
+    s += `<rect x="${bx}" y="${by - 17}" width="6" height="34" rx="3" fill="${c}"/>`;
+    s += `<text x="${bx + 16}" y="${by + 5}" font-size="14" font-weight="700">${i + 1}. ${esc(b.label)}</text>`;
+    b.children.forEach((ch, k) => {
+      const ly = y + k * leafH + leafH / 2;
+      s += `<path d="M${bx + bw} ${by} C ${lx - 30} ${by}, ${lx - 40} ${ly}, ${lx} ${ly}" fill="none" stroke="${c}" stroke-width="1.5" opacity=".7"/>`;
+      s += `<circle cx="${lx}" cy="${ly}" r="3.5" fill="${c}"/>`;
+      s += `<foreignObject x="${lx + 10}" y="${ly - 12}" width="${W - lx - 20}" height="26"><div xmlns="http://www.w3.org/1999/xhtml" style="font-size:13px;white-space:nowrap;line-height:24px">${esc(ch.label)} ${chips(ch.chips)}</div></foreignObject>`;
+    });
+  });
+  el.innerHTML = s + '</svg>';
+}
+
+// ---- B: balanced map, HTML columns with SVG wires drawn from the boxes -------------------------------------------
+function drawRadial() {
+  const el = document.getElementById('radial');
+  const half = Math.ceil(MAP.branches.length / 2);
+  const col = (list, off, side) => `<div class="col ${side}">${list.map((b, k) => { const i = k + off; const c = b.stop ? '--b4' : COLORS[i % COLORS.length];
+    return `<div class="branch" data-i="${i}" style="--c:var(${c})"><h3>${esc(b.label)}</h3><ul>${b.children.map((ch) => side === 'left'
+      ? `<li><span class="chips">${chips(ch.chips)}</span>${esc(ch.label)}</li>` : `<li>${esc(ch.label)}<span class="chips">${chips(ch.chips)}</span></li>`).join('')}</ul></div>`; }).join('')}</div>`;
+  el.innerHTML = `<div class="radial"><svg class="wires"></svg>${col(MAP.branches.slice(0, half), 0, 'left')}<div class="root">${esc(MAP.center)}</div>${col(MAP.branches.slice(half), half, 'right')}</div>`;
+  const wrap = el.querySelector('.radial'), svg = el.querySelector('svg.wires'), root = el.querySelector('.root');
+  const R = wrap.getBoundingClientRect(), r = root.getBoundingClientRect();
+  const cx = r.left + r.width / 2 - R.left, cy = r.top + r.height / 2 - R.top;
+  svg.setAttribute('viewBox', `0 0 ${R.width} ${R.height}`);
+  svg.innerHTML = [...el.querySelectorAll('.branch')].map((b) => {
+    const h = b.querySelector('h3').getBoundingClientRect(); const left = b.parentElement.classList.contains('left');
+    const x = (left ? h.right : h.left) - R.left, y = h.bottom - R.top; const sx = left ? r.left - R.left : r.right - R.left;
+    const c = getComputedStyle(b).getPropertyValue('--c');
+    return `<path d="M${sx} ${cy} C ${(sx + x) / 2} ${cy}, ${(sx + x) / 2} ${y}, ${x} ${y}" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`;
+  }).join('');
+}
+
+// ---- C: cards ------------------------------------------------------------------------------------------------------
+function drawCards() {
+  document.getElementById('cards').innerHTML = `<div class="cards"><div class="root">${esc(MAP.center)}</div><div class="trunk"></div><div class="rail"></div><div class="grid">${MAP.branches.map((b, i) => {
+    const c = b.stop ? '--b4' : COLORS[i % COLORS.length];
+    return `<div class="card${b.stop ? ' stop' : ''}" style="--c:var(${c})"><header><span class="num">${i + 1}</span><h3>${esc(b.label)}</h3></header><ul>${b.children.map((ch) => `<li>${esc(ch.label)}${ch.chips ? `<div class="chips">${chips(ch.chips)}</div>` : ''}</li>`).join('')}</ul></div>`;
+  }).join('')}</div></div>`;
+}
+
+const all = () => { drawLogic(); drawRadial(); drawCards(); };
+all();
+addEventListener('resize', drawRadial);
+new MutationObserver(all).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>
+</body>
+</html>

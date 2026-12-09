@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson builder mock-ups</title>
+<style>
+:root {
+  --bg: #e9eef3; --surface: #fff; --surface-2: #f1f5f9; --surface-3: #e2e8f0; --border: #cbd5e1; --border-strong: #7d8a9c;
+  --text: #0f172a; --muted: #334155; --subtle: #3f4b5c; --accent: #c8d400; --accent-text: #465000; --focus: #1d4ed8;
+  --ok: #15803d; --warn: #b45309; --info: #1d4ed8;
+  --co: #00b050; --co-dark: #024800;
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif }
+h1, h2, h3 { font-family: Manrope, Inter, system-ui, sans-serif; margin: 0 }
+.mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 24px 16px 64px }
+.intro { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; margin-bottom: 28px }
+.intro h1 { font-size: 22px; margin-bottom: 6px }
+.intro ol { margin: 8px 0 0; padding-left: 20px } .intro li { margin: 2px 0 }
+.label { font: 600 11px/1 "JetBrains Mono", monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--subtle); margin: 36px 0 10px; display: flex; gap: 10px; align-items: center }
+.label b { background: var(--text); color: #fff; padding: 4px 7px; border-radius: 4px }
+.note { color: var(--muted); font-size: 13px; margin: -4px 0 12px; max-width: 900px }
+
+/* app chrome */
+.app { background: var(--bg); border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; box-shadow: 0 6px 24px #0f172a1a }
+.top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border) }
+.logo { font: 800 15px Manrope, sans-serif; display: flex; gap: 6px; align-items: center } .logo span { background: var(--accent); padding: 1px 6px; border-radius: 4px }
+.crumb { font-size: 12px; color: var(--muted) }
+.body { display: grid; grid-template-columns: 210px 1fr; min-height: 420px }
+.side { background: var(--surface); border-right: 1px solid var(--border); padding: 12px 8px; font-size: 13px }
+.side div { padding: 6px 10px; border-radius: 6px; color: var(--muted) } .side .grp { font-weight: 600; color: var(--text) }
+.side .on { background: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--text); font-weight: 600 }
+.side .sub { padding-left: 22px }
+.main { padding: 20px 24px; min-width: 0 }
+.ptitle { font: 800 26px/1.1 "Barlow Condensed", Manrope, sans-serif; text-transform: uppercase; letter-spacing: .01em }
+.lead { color: var(--muted); margin: 4px 0 16px }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center }
+.btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); border-radius: 8px; padding: 7px 12px; font: 500 13px Inter, sans-serif; white-space: nowrap }
+.btn.pri { background: var(--accent); border-color: var(--accent-text); font-weight: 600 }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--focus) }
+.btn.sm { padding: 4px 9px; font-size: 12px }
+.pill { display: inline-block; font: 600 11px/1 Inter; padding: 4px 8px; border-radius: 999px; border: 1px solid currentColor }
+.p-draft { color: var(--subtle) } .p-review { color: var(--info) } .p-approval { color: var(--warn) } .p-ok { color: var(--ok) }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px }
+table.list { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; font-size: 13px }
+table.list th { text-align: left; font: 600 11px "JetBrains Mono", monospace; text-transform: uppercase; letter-spacing: .06em; color: var(--subtle); background: var(--surface-2); padding: 9px 12px; border-bottom: 1px solid var(--border) }
+table.list td { padding: 10px 12px; border-bottom: 1px solid var(--surface-3); vertical-align: middle }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 14px }
+.tabs div { padding: 8px 12px; font-size: 13px; color: var(--muted); border-bottom: 2px solid transparent } .tabs .on { color: var(--text); border-color: var(--accent-text); font-weight: 600 }
+.menu { position: absolute; right: 0; top: 38px; width: 300px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 10px 30px #0f172a2e; padding: 6px; font-size: 13px; z-index: 2 }
+.menu div { padding: 7px 10px; border-radius: 6px; display: flex; justify-content: space-between } .menu div:hover { background: var(--surface-2) }
+.menu .h { font: 600 10px "JetBrains Mono"; color: var(--subtle); text-transform: uppercase; letter-spacing: .08em; padding-top: 10px }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 500 }
+.input { border: 1px solid var(--border-input, #475569); border-radius: 8px; padding: 7px 10px; background: var(--surface); color: var(--text); font-size: 13px; min-height: 34px }
+.seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden } .seg span { padding: 7px 12px; font-size: 13px } .seg .on { background: var(--text); color: #fff; font-weight: 600 }
+.drop { border: 2px dashed var(--border-strong); border-radius: 12px; padding: 18px; text-align: center; color: var(--muted); background: var(--surface-2) }
+.ai { border: 1px solid #c4b5fd; background: #f5f3ff; border-radius: 10px; padding: 10px 12px; font-size: 13px; color: #3b0764 }
+.steps { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 12.5px } .steps div::before { content: "✓ "; color: var(--ok); font-weight: 700 } .steps .now::before { content: "◌ "; color: #6d28d9 }
+
+/* editor */
+.editor { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 18px; align-items: start }
+.sec { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 10px }
+.sec-h { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--surface-3) }
+.sec-h h3 { font-size: 14px } .sec-b { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px }
+.opts { display: flex; gap: 8px; flex-wrap: wrap }
+.opt { width: 92px; border: 1.5px solid var(--border); border-radius: 8px; padding: 6px; font-size: 11px; text-align: center; color: var(--muted); background: var(--surface) }
+.opt.on { border-color: var(--accent-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); color: var(--text); font-weight: 600 }
+.opt svg { display: block; width: 100%; height: 54px; margin-bottom: 4px }
+.ta { border: 1px solid var(--border-input, #475569); border-radius: 8px; padding: 8px 10px; font-size: 13px; background: var(--surface); line-height: 1.45 }
+.chips { display: flex; gap: 6px; flex-wrap: wrap } .chip { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px }
+.chip.add { border-style: dashed; color: var(--focus) }
+.pics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px }
+.pic { aspect-ratio: 4/3; border-radius: 8px; background: linear-gradient(135deg, #94a3b8, #475569); color: #fff; font-size: 11px; display: flex; align-items: flex-end; padding: 6px; position: relative }
+.pic.diag { background: repeating-linear-gradient(0deg, #fff 0 9px, #e2e8f0 9px 10px), repeating-linear-gradient(90deg, #fff 0 9px, #e2e8f0 9px 10px); background-blend-mode: multiply; color: var(--text); border: 1px solid var(--border) }
+.pic.add { background: var(--surface-2); border: 2px dashed var(--border-strong); color: var(--muted); align-items: center; justify-content: center; text-align: center }
+.pic small { position: absolute; top: 5px; right: 6px; background: #0008; padding: 1px 5px; border-radius: 4px }
+.aiflag { font: 600 10px Inter; color: #6d28d9; background: #ede9fe; border-radius: 4px; padding: 2px 6px }
+.sticky { position: sticky; top: 12px }
+.mini-wrap { background: var(--surface-3); border: 1px solid var(--border); border-radius: 12px; padding: 12px }
+.mini { width: 376px; height: 532px; overflow: hidden; position: relative; border-radius: 2px; box-shadow: 0 2px 10px #0003 }
+.mini .sheet { transform: scale(.4735); transform-origin: 0 0; margin: 0 }
+
+/* the sheet (A4 at 96 dpi: 794 × 1123) */
+.sheet { width: 794px; height: 1123px; background: #fff; color: #111; font: 11.5px/1.42 Arial, Helvetica, sans-serif; position: relative; display: flex; flex-direction: column; padding: 28px 30px 22px; margin: 0 auto }
+.sheet .hd { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 16px; padding-bottom: 10px; border-bottom: 3px solid var(--co) }
+.sheet .kind { font: 800 28px/1 Arial; color: var(--co-dark); letter-spacing: -.01em }
+.sheet .kind small { display: block; font: 600 12px Arial; color: #555; letter-spacing: .02em; margin-top: 5px }
+.sheet .brand { text-align: right; font: 900 26px/1 Arial; color: var(--co-dark); letter-spacing: .02em }
+.sheet .brand small { display: block; font: 600 8.5px Arial; color: #666; letter-spacing: .08em; margin-top: 3px; text-transform: uppercase }
+.sheet .bar { display: flex; justify-content: space-between; align-items: center; background: var(--co-dark); color: #fff; padding: 7px 12px; margin-top: 8px }
+.sheet .bar b { font: 700 16px Arial } .sheet .bar span { font: 600 10px Arial; opacity: .9 }
+.sheet .meta { display: grid; grid-template-columns: repeat(6, 1fr); border: 1px solid #d5d9de; border-top: 0; font-size: 9.5px }
+.sheet .meta div { padding: 4px 7px; border-left: 1px solid #e4e7eb } .sheet .meta div:first-child { border-left: 0 }
+.sheet .meta i { display: block; font-style: normal; color: #6b7280; font-size: 8px; text-transform: uppercase; letter-spacing: .05em }
+.sheet .key { margin-top: 10px; border-left: 5px solid var(--co); background: color-mix(in srgb, var(--co) 9%, #fff); padding: 8px 12px; font-size: 12.5px; font-weight: 700; color: #1f2937 }
+.sheet .key i { display: block; font: 700 8.5px Arial; color: var(--co-dark); letter-spacing: .1em; text-transform: uppercase; font-style: normal; margin-bottom: 2px }
+.sheet h4 { font: 700 13.5px Arial; color: var(--co-dark); margin: 12px 0 4px; display: flex; align-items: center; gap: 6px }
+.sheet h4::before { content: ""; width: 4px; height: 13px; background: var(--co) }
+.sheet h5 { font: 700 11px Arial; margin: 6px 0 2px; text-decoration: underline; text-underline-offset: 2px }
+.sheet ul, .sheet ol { margin: 0; padding-left: 16px } .sheet li { margin: 1px 0 }
+.sheet .cols { display: grid; grid-template-columns: 1fr 236px; gap: 16px }
+.sheet .ph { border-radius: 2px; background: linear-gradient(135deg, #a3adb9, #5b6573); position: relative }
+.sheet .ph.d { background: #fff repeating-linear-gradient(0deg, transparent 0 11px, #e5e7eb 11px 12px), repeating-linear-gradient(90deg, transparent 0 11px, #e5e7eb 11px 12px); border: 1px solid #cfd4da }
+.sheet figure { margin: 0 0 8px } .sheet figcaption { font: italic 9px Arial; color: #4b5563; margin-top: 2px }
+.sheet .dmg { display: flex; gap: 5px; flex-wrap: wrap }
+.sheet .dmg span { border: 1px solid var(--co); color: var(--co-dark); border-radius: 3px; padding: 2px 7px; font-size: 10.5px; font-weight: 700 }
+.sheet .ac { width: 100%; border-collapse: collapse; font-size: 10.5px; margin-top: 2px }
+.sheet .ac th { background: var(--co-dark); color: #fff; font-size: 9.5px; padding: 4px 6px; text-align: left }
+.sheet .ac td { border-bottom: 1px solid #e5e7eb; padding: 4px 6px; vertical-align: top } .sheet .ac td.due { white-space: nowrap; font-weight: 700; color: #b91c1c }
+.sheet .rev { width: 100%; border-collapse: collapse; font-size: 9px; margin-top: auto }
+.sheet .rev th { background: var(--co-dark); color: #fff; padding: 3px 5px; font-weight: 700 } .sheet .rev td { border: 1px solid #cfd4da; padding: 3px 5px; text-align: center; height: 17px }
+.sheet .foot { background: var(--co-dark); color: #fff; font-size: 8.5px; padding: 3px 6px; display: flex; justify-content: space-between }
+.sheet .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.sheets { display: flex; gap: 24px; overflow-x: auto; padding: 8px 4px 16px }
+.sheets > div { flex: none }
+.sheets .cap { font: 600 12px Inter; color: var(--muted); margin-bottom: 6px }
+.half .sheet { transform: scale(.62); transform-origin: 0 0 } .half { width: 493px; height: 697px; overflow: hidden; box-shadow: 0 4px 20px #0003 }
+.co-nesr { --co: #00b050; --co-dark: #024800 } .co-sap { --co: #ee0000; --co-dark: #c00000 } .co-ges { --co: #a24848; --co-dark: #863a3a }
+
+.flow { display: flex; gap: 0; align-items: stretch; margin: 6px 0 14px }
+.flow div { flex: 1; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); font-size: 12.5px; position: relative }
+.flow div + div { border-left: 0 } .flow b { display: block; font-size: 13px }
+.flow .done { background: #f0fdf4 } .flow .cur { background: #eff6ff; box-shadow: inset 0 -3px 0 var(--info) }
+.dialog { width: 460px; background: var(--surface); border-radius: 12px; border: 1px solid var(--border-strong); box-shadow: 0 20px 50px #0f172a40; padding: 18px }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.kh { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start }
+.file { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-top: 6px; font-size: 13px }
+@media (max-width: 900px) { .body { grid-template-columns: 1fr } .side { display: none } .editor, .kh, .grid2 { grid-template-columns: 1fr } .pics { grid-template-columns: repeat(2, 1fr) } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div class="intro">
+  <h1>Lessons learnt and best practices: builder mock-ups</h1>
+  <div>A new Utilities page writes a Lesson learnt or a Best practice on the company template. It can start from an uploaded failure report, drafted by AI and then edited. The page is sent to a reviewer and an approver, and once approved it is published to the Knowledge Hub for the country as PDF and PowerPoint. Sample text only.</div>
+  <ol>
+    <li><b>A</b> The list under Utilities, with blank templates to download</li>
+    <li><b>B</b> Starting one: type, company, country, and an optional failure report for AI</li>
+    <li><b>C</b> The editor: each section with its layout choices and a live page beside it</li>
+    <li><b>D</b> Review and approval, then the Knowledge Hub entry</li>
+    <li><b>E</b> The page itself for NESR, SAPESCO and Gulf Energy, with layout options side by side</li>
+  </ol>
+</div>
+
+<!-- A -->
+<div class="label"><b>A</b> Utilities › Lessons &amp; best practices</div>
+<p class="note">One list per country. Each row shows where it stands. Approved ones carry their Knowledge Hub number, and their PDF and PowerPoint open from the row. <b>Blank templates</b> downloads the six empty templates, which carry the company header, tables and footer and no text.</p>
+<div class="app">
+  <div class="top"><div class="logo"><span>SLK</span>OPERATIONS HUB</div><div class="crumb">Utilities › Lessons &amp; best practices</div></div>
+  <div class="body">
+    <div class="side"><div class="grp">Utilities</div><div class="sub">Rig Up Diagram</div><div class="sub">Tool String Diagram</div><div class="sub">Winch Report</div><div class="sub on">Lessons &amp; best practices</div></div>
+    <div class="main">
+      <div class="row" style="justify-content: space-between; position: relative">
+        <div><div class="ptitle">Lessons &amp; best practices</div><div class="lead">Write a lesson learnt or a best practice on the company template. Once approved it is published to the Knowledge Hub.</div></div>
+        <div class="row"><span class="btn">Blank templates ▾</span><span class="btn pri">+ New</span></div>
+        <div class="menu">
+          <div class="h">Lesson learnt</div>
+          <div>NESR <span class="mono" style="color:var(--subtle)">.pptx</span></div><div>SAPESCO <span class="mono" style="color:var(--subtle)">.pptx</span></div><div>Gulf Energy <span class="mono" style="color:var(--subtle)">.pptx</span></div>
+          <div class="h">Best practice</div>
+          <div>NESR <span class="mono" style="color:var(--subtle)">.pptx</span></div><div>SAPESCO <span class="mono" style="color:var(--subtle)">.pptx</span></div><div>Gulf Energy <span class="mono" style="color:var(--subtle)">.pptx</span></div>
+        </div>
+      </div>
+      <div class="tabs"><div class="on">All (6)</div><div>Drafts (2)</div><div>With me (1)</div><div>Approved (3)</div></div>
+      <table class="list">
+        <tr><th>Number</th><th>Title</th><th>Type</th><th>Company</th><th>Status</th><th>Updated</th><th></th></tr>
+        <tr><td class="mono">—</td><td><b>PR plug not found in nipple profile</b></td><td>Lesson learnt</td><td>NESR</td><td><span class="pill p-draft">Draft</span></td><td>Today · you</td><td><span class="btn sm">Open</span></td></tr>
+        <tr><td class="mono">—</td><td><b>Measuring head gap check before tension work</b></td><td>Best practice</td><td>SAPESCO</td><td><span class="pill p-review">With reviewer · A. Reviewer</span></td><td>Yesterday</td><td><span class="btn sm">Open</span></td></tr>
+        <tr><td class="mono">—</td><td><b>Wire breakage while testing plug</b></td><td>Lesson learnt</td><td>Gulf Energy</td><td><span class="pill p-approval">With approver · B. Approver</span></td><td>22 Nov</td><td><span class="btn sm">Open</span></td></tr>
+        <tr><td class="mono">LL-SA-014</td><td><b>Engine shut down: fuel contamination</b></td><td>Lesson learnt</td><td>NESR</td><td><span class="pill p-ok">Approved · in Knowledge Hub</span></td><td>18 Nov</td><td><span class="row"><span class="btn sm">PDF</span><span class="btn sm">PPTX</span></span></td></tr>
+        <tr><td class="mono">SAP-LL-SA-013</td><td><b>Tubular jar barrel parted</b></td><td>Lesson learnt</td><td>SAPESCO</td><td><span class="pill p-ok">Approved · in Knowledge Hub</span></td><td>11 Nov</td><td><span class="row"><span class="btn sm">PDF</span><span class="btn sm">PPTX</span></span></td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- B -->
+<div class="label"><b>B</b> New: type, company, country, failure report</div>
+<p class="note">The country starts as yours and can be changed to any country you have, or Global. The company sets the template, colours and number prefix. A failure report is optional (PDF, Word or PowerPoint). With one, AI drafts every section. Without one, the page starts empty.</p>
+<div class="app">
+  <div class="top"><div class="logo"><span>SLK</span>OPERATIONS HUB</div><div class="crumb">Utilities › Lessons &amp; best practices › New</div></div>
+  <div class="main" style="display:grid; grid-template-columns: 1fr 1fr; gap: 20px">
+    <div class="card" style="display:flex; flex-direction:column; gap:14px">
+      <div class="field">Type<div class="seg"><span class="on">Lesson learnt</span><span>Best practice</span></div></div>
+      <div class="grid2">
+        <div class="field">Company<div class="input">NESR ▾</div></div>
+        <div class="field">Country<div class="input">Saudi Arabia ▾ <span style="color:var(--subtle)">(yours)</span></div></div>
+      </div>
+      <div class="field">Title<div class="input" style="color:var(--subtle)">Leave empty to let AI suggest one from the report</div></div>
+      <div class="field">Failure report <span style="font-weight:400">(optional)</span>
+        <div class="drop"><b>Drop the failure report here</b> or <span style="color:var(--focus)">pick a file</span><br><span style="font-size:12px">PDF, Word or PowerPoint, up to 20 MB. Its pictures can be reused on the page.</span></div>
+      </div>
+      <div class="row"><span class="btn pri">Draft with AI</span><span class="btn">Start empty</span></div>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:12px">
+      <div class="ai"><b>Drafting from “Failure report SLK-26-118.pdf”</b>
+        <div class="steps"><div>Read 4 pages and 6 pictures</div><div>Description and potential damage</div><div>Immediate cause and root cause</div><div class="now">Actions with responsible and target date…</div></div>
+      </div>
+      <div class="card" style="font-size:13px; color: var(--muted)">
+        <b style="color:var(--text)">What AI fills in</b><br>
+        Title, key lesson, the event facts (date, field, well, job), description, potential damage, immediate and root causes, actions, and which report pictures fit which section. Every section it wrote is marked <span class="aiflag">AI draft</span> until someone edits it or ticks it as checked. Nothing is sent for review while a section is still unchecked.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- C -->
+<div class="label"><b>C</b> The editor: sections with layout choices, live page</div>
+<p class="note">Every section can be edited, and most have two or three ways to show it. The page beside the form updates as you type. Pictures and diagrams can be added to any section, or come from the failure report, and each takes a caption. When the page runs long, a warning appears before it spills onto a second page.</p>
+<div class="app">
+  <div class="top"><div class="logo"><span>SLK</span>OPERATIONS HUB</div><div class="crumb">Utilities › Lessons &amp; best practices › PR plug not found in nipple profile</div>
+    <div class="row" style="margin-left:auto"><span class="pill p-draft">Draft · saved 10:42</span><span class="btn sm">PDF preview</span><span class="btn sm">PPTX preview</span><span class="btn sm pri">Send for review</span></div></div>
+  <div class="main editor">
+    <div>
+      <div class="sec"><div class="sec-h"><h3>Header</h3><span class="aiflag">AI draft</span></div>
+        <div class="sec-b">
+          <div class="field">Title<div class="input">3.688” PR plug not found in nipple profile</div></div>
+          <div class="field">Key lesson (one line on top of the page)<div class="input">Never pull the prong before the plug's setting has been confirmed with a check-set run.</div></div>
+          <div class="grid2" style="grid-template-columns: repeat(3, 1fr)">
+            <div class="field">Event date<div class="input">12 Nov 2026</div></div><div class="field">Field / well<div class="input">Abqaiq · ABQQ-538</div></div><div class="field">Job / unit<div class="input">Set PR plug · SL-031</div></div>
+          </div>
+        </div></div>
+
+      <div class="sec"><div class="sec-h"><h3>Description</h3><span class="aiflag">AI draft</span></div>
+        <div class="sec-b">
+          <div class="field">Show as
+            <div class="opts">
+              <div class="opt on"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><circle cx="8" cy="10" r="2"/><rect x="14" y="8" width="70" height="4"/><rect x="14" y="15" width="60" height="4"/><circle cx="8" cy="27" r="2"/><rect x="14" y="25" width="68" height="4"/><rect x="14" y="32" width="50" height="4"/><circle cx="8" cy="44" r="2"/><rect x="14" y="42" width="62" height="4"/></g></svg>Bullets</div>
+              <div class="opt"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="8" width="82" height="4"/><rect x="4" y="15" width="78" height="4"/><rect x="4" y="22" width="82" height="4"/><rect x="4" y="29" width="70" height="4"/><rect x="4" y="36" width="80" height="4"/><rect x="4" y="43" width="50" height="4"/></g></svg>Paragraph</div>
+              <div class="opt"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="7" width="14" height="5"/><rect x="22" y="7" width="64" height="5"/><rect x="4" y="17" width="14" height="5"/><rect x="22" y="17" width="54" height="5"/><rect x="4" y="27" width="14" height="5"/><rect x="22" y="27" width="60" height="5"/><rect x="4" y="37" width="14" height="5"/><rect x="22" y="37" width="44" height="5"/></g></svg>Timeline</div>
+            </div></div>
+          <div class="ta">• Plug set at 2,500 ft after brushing, lock mandrel, check-set and prong runs; 500 psi test passed.<br>• BOP nippled down and tree nippled up; on the prong retrieval run the plug was not found in the R-nipple profile.<br>• Plug later recovered from 2,740 ft with a GS pulling tool.</div>
+        </div></div>
+
+      <div class="sec"><div class="sec-h"><h3>Potential damage</h3><span class="btn sm ghost">Checked ✓</span></div>
+        <div class="sec-b"><div class="field">Show as<div class="opts"><div class="opt on"><svg viewBox="0 0 90 54"><g fill="none" stroke="#94a3b8" stroke-width="2"><rect x="4" y="12" width="26" height="11" rx="2"/><rect x="34" y="12" width="30" height="11" rx="2"/><rect x="4" y="29" width="34" height="11" rx="2"/></g></svg>Tags</div><div class="opt"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="6" y="9" width="4" height="4"/><rect x="14" y="9" width="50" height="4"/><rect x="6" y="20" width="4" height="4"/><rect x="14" y="20" width="60" height="4"/><rect x="6" y="31" width="4" height="4"/><rect x="14" y="31" width="40" height="4"/></g></svg>List</div></div></div>
+          <div class="chips"><span class="chip">Lost well barrier: high potential ✕</span><span class="chip">NPT for NESR and client ✕</span><span class="chip">NESR reputation ✕</span><span class="chip add">+ add (people injury, equipment damage…)</span></div></div></div>
+
+      <div class="sec"><div class="sec-h"><h3>Analysis and findings</h3><span class="aiflag">AI draft</span></div>
+        <div class="sec-b"><div class="field">Show as<div class="opts">
+          <div class="opt on"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="6" width="38" height="5"/><rect x="4" y="15" width="38" height="3"/><rect x="4" y="21" width="34" height="3"/><rect x="4" y="27" width="36" height="3"/><rect x="48" y="6" width="38" height="5"/><rect x="48" y="15" width="38" height="3"/><rect x="48" y="21" width="30" height="3"/><rect x="48" y="27" width="36" height="3"/></g></svg>Side by side</div>
+          <div class="opt"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="5" width="34" height="5"/><rect x="4" y="13" width="80" height="3"/><rect x="4" y="19" width="70" height="3"/><rect x="4" y="29" width="34" height="5"/><rect x="4" y="37" width="80" height="3"/><rect x="4" y="43" width="60" height="3"/></g></svg>Stacked</div>
+          <div class="opt"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="5" width="20" height="44"/><rect x="28" y="7" width="58" height="4"/><rect x="28" y="16" width="50" height="4"/><rect x="28" y="25" width="58" height="4"/><rect x="28" y="34" width="44" height="4"/></g></svg>With 5 whys</div></div></div>
+          <div class="grid2"><div class="field">Immediate cause<div class="ta"><b>Failure to follow documented instructions.</b> The prong was pulled before the check-set run confirmed the plug was locked.</div></div><div class="field">Root cause<div class="ta"><b>Attempt to save time.</b> Overconfidence after a good pressure test; no hold point in the job program.</div></div></div>
+        </div></div>
+
+      <div class="sec"><div class="sec-h"><h3>Pictures and diagrams</h3><span class="btn sm">From failure report (6)</span></div>
+        <div class="sec-b"><div class="field">Show as<div class="opts">
+          <div class="opt on"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="6" width="52" height="3"/><rect x="4" y="13" width="52" height="3"/><rect x="4" y="20" width="48" height="3"/><rect x="4" y="27" width="52" height="3"/><rect x="62" y="6" width="24" height="14" fill="#64748b"/><rect x="62" y="23" width="24" height="14" fill="#64748b"/><rect x="62" y="40" width="24" height="10" fill="#64748b"/></g></svg>Column at right</div>
+          <div class="opt"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="5" width="82" height="3"/><rect x="4" y="11" width="76" height="3"/><rect x="4" y="22" width="25" height="18" fill="#64748b"/><rect x="33" y="22" width="25" height="18" fill="#64748b"/><rect x="62" y="22" width="24" height="18" fill="#64748b"/></g></svg>Row under section</div>
+          <div class="opt"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="5" width="82" height="3"/><rect x="4" y="13" width="82" height="34" fill="#64748b"/></g></svg>One large</div></div></div>
+          <div class="pics"><div class="pic">Fig 1 · Plug as recovered<small>Description</small></div><div class="pic">Fig 2 · R-nipple profile<small>Analysis</small></div><div class="pic diag">Fig 3 · Plug and prong diagram<small>Analysis</small></div><div class="pic add">+ Picture or diagram<br><span style="font-size:10px">or paste from clipboard</span></div></div>
+          <div style="font-size:12px; color: var(--muted)">Drag to reorder. Each picture picks its section and has a caption. A diagram can come from the Rig Up or Tool String utility.</div>
+        </div></div>
+
+      <div class="sec"><div class="sec-h"><h3>Actions to be taken</h3><span class="aiflag">AI draft</span></div>
+        <div class="sec-b"><div class="field">Show as<div class="opts"><div class="opt on"><svg viewBox="0 0 90 54"><g><rect x="4" y="6" width="82" height="8" fill="#64748b"/><g fill="#94a3b8"><rect x="4" y="18" width="82" height="4"/><rect x="4" y="26" width="82" height="4"/><rect x="4" y="34" width="82" height="4"/></g></g></svg>Table</div><div class="opt"><svg viewBox="0 0 90 54"><g fill="#94a3b8"><rect x="4" y="8" width="70" height="4"/><rect x="10" y="15" width="40" height="4" fill="#ef4444"/><rect x="4" y="26" width="76" height="4"/><rect x="10" y="33" width="44" height="4" fill="#ef4444"/></g></svg>Numbered, deadline in red</div></div></div>
+          <table class="list" style="font-size:12.5px"><tr><th>#</th><th>Action</th><th>Responsible</th><th>Target date</th></tr>
+            <tr><td>1</td><td>Inspect the recovered plug at the workshop</td><td>SDM</td><td>30 Nov 2026</td></tr>
+            <tr><td>2</td><td>Stand-down with all crews on this lesson</td><td>TSM</td><td>2 Dec 2026</td></tr>
+            <tr><td>3</td><td>Add a check-set hold point to the plug job program</td><td>Ops Manager</td><td>9 Dec 2026</td></tr></table>
+          <span class="btn sm ghost">+ Add action</span></div></div>
+
+      <div class="sec"><div class="sec-h"><h3>Revision and sign-off</h3><span style="font-size:12px; color:var(--muted)">filled in by the app</span></div>
+        <div class="sec-b" style="font-size:13px; color: var(--muted)">Revision 1.0.0, effective date = approval date, changes “First version”, prepared by you, reviewed by and approved by the people chosen in step D, their positions from the Knowledge Hub people list, and the number from the Knowledge Hub when approved.</div></div>
+    </div>
+
+    <div class="sticky">
+      <div class="mini-wrap">
+        <div class="row" style="justify-content: space-between; margin-bottom: 8px"><b style="font-size:13px">Page 1 of 1</b><span style="font-size:12px; color: var(--ok)">Fits on one page</span></div>
+        <div class="mini co-nesr"><div class="sheet" id="sheet-src"></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- D -->
+<div class="label"><b>D</b> Review, approval, then the Knowledge Hub</div>
+<p class="note">Reviewers and approvers are chosen from the Knowledge Hub people for that country. Each gets an email and sees the page under “With me”. The reviewer can edit it or send it back with a note. The approver approves. Approval gives it the next number, makes the PDF and PowerPoint, and publishes both to the Knowledge Hub. If the same title already exists there for that country, the app asks to make a new revision of it instead of a second entry. Exports are made once per revision: making them again replaces the files, never adds copies.</p>
+<div class="flow"><div class="done"><b>Draft</b>You · 24 Nov</div><div class="done"><b>Review</b>A. Reviewer · edited 2 sections</div><div class="cur"><b>Approval</b>B. Approver · waiting</div><div><b>Published</b>Knowledge Hub · Saudi Arabia</div></div>
+<div class="kh">
+  <div class="dialog">
+    <h3 style="font-size:17px">Send for review</h3>
+    <div style="font-size:13px; color: var(--muted); margin: 4px 0 14px">Number on approval: <b class="mono" style="color:var(--text)">LL-SA-015</b> (next in the Knowledge Hub for Saudi Arabia)</div>
+    <div style="display:flex; flex-direction:column; gap: 12px">
+      <div class="field">Reviewer<div class="input">A. Reviewer · Service Quality Manager ▾</div></div>
+      <div class="field">Approver<div class="input">B. Approver · Operations Manager ▾</div></div>
+      <div class="field">Note to the reviewer<div class="input" style="min-height:52px">Please check the actions and dates.</div></div>
+      <div class="ai" style="background:#fff7ed; border-color:#fdba74; color:#7c2d12">“Actions to be taken” is still marked AI draft. Tick it as checked or edit it before sending.</div>
+      <div class="row" style="justify-content:flex-end"><span class="btn">Cancel</span><span class="btn pri">Send</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <div style="font: 600 11px 'JetBrains Mono'; color: var(--subtle); letter-spacing: .08em; text-transform: uppercase">Knowledge Hub › Lessons &amp; best practices › Saudi Arabia</div>
+    <h3 style="font-size:17px; margin-top: 6px">LL-SA-015 · 3.688” PR plug not found in nipple profile</h3>
+    <div class="row" style="margin: 8px 0"><span class="pill p-ok">Published rev 1</span><span class="chip">Lesson learnt</span><span class="chip">NESR</span><span class="chip">Well barrier</span><span class="chip">Made in Utilities</span></div>
+    <div style="font-size:13px; color: var(--muted)">Handled like every other Knowledge Hub document: search, filters, lesson of the week, review dates, revisions, company copies and retiring. A new revision starts from “Edit in builder”.</div>
+    <div class="file"><span>📄 LL-SA-015 PR plug not found in nipple profile Rev 1.pdf</span><span class="btn sm">Open</span></div>
+    <div class="file"><span>📊 LL-SA-015 PR plug not found in nipple profile Rev 1.pptx</span><span class="btn sm">Download</span></div>
+    <div class="file"><span>📎 Failure report SLK-26-118.pdf <span style="color:var(--subtle)">(source, admins)</span></span><span class="btn sm">Open</span></div>
+    <div class="row" style="margin-top:10px"><span class="btn sm">Edit in builder (new revision)</span><span class="btn sm">Make SAPESCO copy</span></div>
+  </div>
+</div>
+
+<!-- E -->
+<div class="label"><b>E</b> The page: same template, cleaner layout, per company</div>
+<p class="note">The page keeps everything the template has: header with logo, title bar, Description, Potential damage, Analysis and findings, Actions, pictures, the revision table, the approval row with the number, and the controlled-document line. What changes: a key-lesson line at the top, an event strip (date, place, well, job, unit), damage shown as tags, the two causes side by side, numbered and captioned figures, and actions as a table with responsible and date. Best practice uses the same layout. Its headings read “What we do”, “Why it works” and “How to apply it”, and there is no potential-damage block.</p>
+<div class="sheets">
+  <div><div class="cap">NESR · lesson learnt · pictures at right</div><div class="half co-nesr"><div class="sheet" data-v="right" data-co="nesr"></div></div></div>
+  <div><div class="cap">SAPESCO · lesson learnt · pictures in a row</div><div class="half co-sap"><div class="sheet" data-v="row" data-co="sap"></div></div></div>
+  <div><div class="cap">Gulf Energy · best practice · one large picture</div><div class="half co-ges"><div class="sheet" data-v="bp" data-co="ges"></div></div></div>
+</div>
+<div style="margin-top:20px"><div class="cap" style="font: 600 12px Inter; color: var(--muted); margin-bottom: 6px">Full size, NESR lesson learnt</div><div class="co-nesr" style="box-shadow: 0 4px 24px #0003; width: 794px; max-width: 100%; overflow: auto"><div class="sheet" data-v="right" data-co="nesr"></div></div></div>
+
+<div class="intro" style="margin-top:28px">
+  <h2 style="font-size:17px; margin-bottom:6px">To confirm before building</h2>
+  <ol>
+    <li><b>Who can start one:</b> as I read it, only Knowledge Hub approvers and admins can create. Should anyone with Utilities access draft one and send it for review instead?</li>
+    <li><b>Numbers:</b> NESR LL-SA-015, SAPESCO SAP-LL-SA-015, Gulf Energy GES-LL-SA-015, and best practices BP-SA-015 (with SAP- or GES- in front). They count with the Knowledge Hub's own Lessons numbers. Is BP right, or should best practices share the LL count?</li>
+    <li><b>Blank templates:</b> generated from the company templates already saved in Knowledge Hub settings, with every text box empty and the tables kept.</li>
+  </ol>
+</div>
+</div>
+
+<script>
+const CO = {
+  nesr: { brand: 'NESR', sub: 'National Energy Services Reunited', db: 'NESR', no: 'LL-SA-015' },
+  sap: { brand: 'SAPESCO', sub: 'Sahara Petroleum Services', db: 'SAPESCO', no: 'SAP-LL-SA-015' },
+  ges: { brand: 'G·ENERGY', sub: 'Gulf Energy SAOC', db: 'GES', no: 'GES-BP-SA-004' },
+};
+function sheet(v, co) {
+  const c = CO[co]; const bp = v === 'bp';
+  const pics = (n, h) => Array.from({ length: n }, (_, i) => `<figure><div class="ph${i === 1 ? ' d' : ''}" style="height:${h}px"></div><figcaption>Fig ${i + 1}. ${['Plug as recovered at surface', 'Plug and prong arrangement', 'R-nipple profile after retrieval'][i]}</figcaption></figure>`).join('');
+  const desc = bp
+    ? `<ul><li>Before any tension work, check the measuring-head load cell gap with the gap checker and tighten the adjustment screws.</li><li>Record the reading on the job preparation checklist and keep the checker in every unit kit.</li></ul>`
+    : `<ul><li>Plug set at 2,500 ft after brushing, lock mandrel, check-set and prong runs; 500 psi test passed.</li><li>BOP nippled down and tree nippled up. On the prong retrieval run the plug was not found in the R-nipple profile.</li><li>Plug later recovered from 2,740 ft with a GS pulling tool; well secured with no loss of containment.</li></ul>`;
+  const dmg = bp ? '' : `<h4>Potential damage</h4><div class="dmg"><span>Lost well barrier · high potential</span><span>NPT for NESR and client</span><span>Reputation</span></div>`;
+  const ana = bp
+    ? `<h4>Why it works</h4><div class="two"><div>A gap that closes in service makes the tension gauge read low, so the wire can be overpulled without anyone seeing it.</div><div>A two-minute check with a fixed gauge catches it before the job, on every unit and every crew.</div></div>`
+    : `<h4>Analysis and findings</h4><div class="two"><div><h5>Immediate cause</h5><b>Failure to follow documented instructions.</b> The prong was pulled before the check-set run confirmed the plug was locked in the profile.</div><div><h5>Root cause</h5><b>Attempt to save time.</b> Overconfidence after a good pressure test, and no hold point in the job program before prong retrieval.</div></div>`;
+  const acts = bp
+    ? [['Add the gap check to the job preparation checklist', 'Ops Manager', '15 Dec 2026'], ['Issue a gap checker to every unit', 'Workshop Sup.', '20 Dec 2026']]
+    : [['Inspect the recovered plug at the workshop and report', 'SDM', '30 Nov 2026'], ['Stand-down with all slickline crews on this lesson', 'TSM', '02 Dec 2026'], ['Add a check-set hold point to the plug job program', 'Ops Manager', '09 Dec 2026']];
+  const actions = `<h4>${bp ? 'How to apply it' : 'Actions to be taken'}</h4><table class="ac"><tr><th style="width:20px">#</th><th>Action</th><th style="width:90px">Responsible</th><th style="width:80px">Target date</th></tr>${acts.map((a, i) => `<tr><td>${i + 1}</td><td>${a[0]}</td><td>${a[1]}</td><td class="due">${a[2]}</td></tr>`).join('')}</table>`;
+  const head = `<div class="hd"><div class="kind">${bp ? 'Best Practice' : 'Lesson Learnt'}<small>Slickline · Saudi Arabia</small></div><div class="brand">${c.brand}<small>${c.sub}</small></div></div>
+    <div class="bar"><b>${bp ? 'Measuring head gap check before tension work' : '3.688” PR plug not found in nipple profile'}</b><span>${c.no} · Rev 1 · Page 1 of 1</span></div>
+    <div class="meta"><div><i>Event date</i>12 Nov 2026</div><div><i>Field</i>Abqaiq</div><div><i>Well</i>ABQQ-538</div><div><i>Job</i>${bp ? 'Tension work' : 'Set PR plug'}</div><div><i>Unit</i>SL-031</div><div><i>Category</i>${bp ? 'Equipment' : 'Well barrier'}</div></div>
+    <div class="key"><i>${bp ? 'The practice' : 'Key lesson'}</i>${bp ? 'Check the load cell gap and screws before every job that relies on the tension reading.' : 'Never pull the prong before the plug’s setting has been confirmed with a check-set run.'}</div>`;
+  let body;
+  if (v === 'right') body = `<div class="cols"><div><h4>Description</h4>${desc}${dmg}${ana}</div><div style="padding-top:12px">${pics(3, 128)}</div></div>${actions}`;
+  else if (v === 'row') body = `<div><h4>Description</h4>${desc}<div style="display:grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px">${pics(3, 140)}</div>${dmg}${ana}</div>${actions}`;
+  else body = `<div><h4>What we do</h4>${desc}<figure style="margin-top:8px"><div class="ph" style="height:300px"></div><figcaption>Fig 1. Gap checker on the measuring head load cell</figcaption></figure>${ana}</div>${actions}`;
+  const foot = `<table class="rev"><tr><th style="width:12%">Revision #</th><th style="width:15%">Effective date</th><th>Changes</th><th style="width:22%">Prepared by</th><th style="width:22%">Reviewed by</th></tr><tr><td>1.0.0</td><td>26 Nov 2026</td><td>First version</td><td>C. Preparer</td><td>A. Reviewer</td></tr><tr><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><th colspan="2">Approval</th><th>Name</th><th>Position</th><th>Document #</th></tr><tr><td colspan="2" style="text-align:left">Latest revision approved by:</td><td>B. Approver</td><td>Operations Manager</td><td class="mono">${c.no}</td></tr></table>
+    <div class="foot"><span>The controlled source document is stored on the ${c.db} KNOWLEDGE DATABASE</span><span>Printed copies are uncontrolled</span></div>`;
+  return head + body + foot;
+}
+document.querySelectorAll('.sheet[data-v]').forEach((el) => { el.innerHTML = sheet(el.dataset.v, el.dataset.co); });
+document.getElementById('sheet-src').innerHTML = sheet('right', 'nesr');
+</script>
+</body>
+</html>

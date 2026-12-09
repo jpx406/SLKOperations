@@ -12,3 +12,6 @@ dist/
 replica/sources/
 !.dev.vars.example
 scripts/dev-jobs.sql
+
+# Company SOP documents used for the SOP copy mockups: kept local only
+design/sop-company-mockups/
