@@ -27,6 +27,12 @@ describe('the Deployment Simulation manual (6z.91)', () => {
     expect(NOT_VALIDATED).toContain('correlated to standard models');
     expect(manual).not.toMatch(/Run Predictor|[Pp]rediction|four Cerberus reports/);
   });
+  it('moves its section links itself, since a plain #link in the app frame would load another page (6z.92)', () => {
+    const links = [...manual.matchAll(/href="#([\w-]+)"/g)].map((m) => m[1]!);
+    expect(links.length).toBeGreaterThan(10);
+    expect(links.filter((id) => !manual.includes(`id="${id}"`))).toEqual([]);
+    expect(manual).toMatch(/closest\('a\[href\^="#"\]'\)[\s\S]*preventDefault\(\)[\s\S]*window\.scrollTo/);
+  });
   it('is one page with its own title, with the worked example readings', () => {
     expect(manual.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(manual).toContain('<title>Deployment Simulation Manual</title>');

@@ -499,5 +499,17 @@ stretch          ≈ 2.8 × 10 × (150 + 418/2)/1000 = 2.8 × 10 × 0.359 = 10.1
 </tbody></table></div>
 <p class="cap">NESR Operation Hub · Deployment Simulation manual · engine 1.1.0, app release 6z.91.</p>
 </main>
+<script>{
+// Section links scroll this page only. Inside the app the page sits in a frame whose address is the app's,
+// so a plain #link would load another page instead of moving down, and scrollIntoView would move the app too.
+document.addEventListener('click',e=>{
+  const a=e.target.closest('a[href^="#"]');if(!a)return;
+  const t=document.getElementById(a.getAttribute('href').slice(1));if(!t)return;
+  e.preventDefault();
+  const nav=document.querySelector('nav.scroll'),top=nav&&getComputedStyle(nav).position==='sticky'?nav.offsetHeight+8:8;
+  window.scrollTo({top:t.getBoundingClientRect().top+window.scrollY-top,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  t.setAttribute('tabindex','-1');t.focus({preventScroll:true});
+});
+}</script>
 </body>
 </html>

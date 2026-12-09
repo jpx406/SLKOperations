@@ -2284,3 +2284,12 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - `tests/runManual.test.ts`: the manual names every check code the app gives, carries the planning aid words and no old name, and keeps the worked example's readings.
 
 **Verified:** `npm run check` (728 Node, 69 Worker tests); in the preview, Manual from the list and from a simulation, the manual at 1024 px and 390 px (it fits its frame, no sideways scroll), no console errors from these pages.
+
+## 6z.92 The manual's section links work in the app
+
+- **Owner's report:** in the app, clicking Quick start or any section link at the top of the manual did nothing.
+- **Why:** the app loads the manual into its frame as text, so a link such as `#start` pointed at the app's own address and not at the section.
+- **Fix:** the manual moves its own section links: a click scrolls only the manual to the section, under its link bar when that sticks, without moving the app around it, and smoothly unless reduced motion is on. The same file still works on its own.
+- `tests/runManual.test.ts`: every section link has its section, and the manual handles the links itself.
+
+**Verified:** `npm run check` (729 Node, 69 Worker tests); in the preview, a section link clicked from code scrolled the manual to its section and the frame stayed on the manual. A real mouse click could not be tested there because the preview pane stopped redrawing.
