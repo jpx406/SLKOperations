@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { localFile } from './localFile';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import * as K from '../src/shared/wireKpis';
 import { checkKpiSource, KPI_SLICES, KPI_VERIFIED, kpiSource, sameBuild } from '../src/shared/kpiSource';
 
@@ -46,10 +46,21 @@ function mockData() {
 }
 
 describe.skipIf(!have)(`wire KPI parity with WIREGUARD (${have ? SRC : 'source not found'})`, () => {
-  const { settings, data } = mockData();
-  const wg = wireguardEngine(settings, data);
-  const ours = K.context(data, data.jobs, settings, TODAY);
-  const wgCtx = { allJobs: data.jobs, allMaint: data.maint, wires: data.wires, drums: data.drums, jobs: data.jobs.filter((j: unknown) => !wg.v2IsCutOnly(j)), cutJobs: data.jobs.filter(wg.v2IsCutOnly), maint: data.maint, deriv: wg.v2Derive(data.jobs, data.maint, data.wires), today: TODAY, filters: {} };
+  // Vitest still runs a skipped describe's body to list its tests, so nothing here may read WIREGUARD's file:
+  // the setup runs in beforeAll, which a skipped suite never calls (on GitHub the file is absent).
+  type Setup = ReturnType<typeof mockData>;
+  type Engine = ReturnType<typeof wireguardEngine>;
+  let data: Setup['data'];
+  let wg: Engine;
+  let ours: ReturnType<typeof K.context>;
+  let wgCtx: { allJobs: unknown[]; allMaint: unknown[]; wires: unknown[]; drums: unknown[]; jobs: unknown[]; cutJobs: unknown[]; maint: unknown[]; deriv: Record<string, K.Deriv>; today: string; filters: Record<string, never> };
+  beforeAll(() => {
+    const m = mockData();
+    data = m.data;
+    wg = wireguardEngine(m.settings, data);
+    ours = K.context(data, data.jobs, m.settings, TODAY);
+    wgCtx = { allJobs: data.jobs, allMaint: data.maint, wires: data.wires, drums: data.drums, jobs: data.jobs.filter((j: unknown) => !wg.v2IsCutOnly(j)), cutJobs: data.jobs.filter(wg.v2IsCutOnly), maint: data.maint, deriv: wg.v2Derive(data.jobs, data.maint, data.wires), today: TODAY, filters: {} };
+  });
   const def = (id: string) => wg.V2_KPIS.find((k) => k.id === id)!;
   const tile = (id: string) => (def(id).tile ? def(id).tile!(wgCtx) : def(id).tiles!(wgCtx)[0]);
   // the first number in a tile value (G3 wraps its unit in markup)
