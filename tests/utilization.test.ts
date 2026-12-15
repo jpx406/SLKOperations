@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { StatJob } from '../src/shared/stats';
 import { EXAMPLE_DAYS, fleetUtilization, monthDetail, scopeMonths } from '../src/shared/utilization';
@@ -68,5 +69,24 @@ describe('months on screen', () => {
   });
   it('runs from the first to the last activity for All time', () => {
     expect(scopeMonths({ ...base, firstActivity: '2026-09-20', lastActivity: '2027-01-03' })).toEqual(['2026-09', '2026-10', '2026-11', '2026-12', '2027-01']);
+  });
+});
+
+describe('the Unit utilization manual (6z.94)', () => {
+  const manual = readFileSync('src/client/manuals/unit-utilization.html', 'utf8');
+  it('is one page with its own title, and its section links have their sections', () => {
+    expect(manual.startsWith('<!DOCTYPE html>')).toBe(true);
+    expect(manual).toContain('<title>Unit Utilization Manual</title>');
+    expect(manual).toContain('<html lang="en">');
+    const links = [...manual.matchAll(/href="#([\w-]+)"/g)].map((m) => m[1]!);
+    expect(links.length).toBeGreaterThan(10);
+    expect(links.filter((id) => !manual.includes(`id="${id}"`))).toEqual([]);
+    expect(manual).toMatch(/closest\('a\[href\^="#"\]'\)[\s\S]*preventDefault\(\)/);
+  });
+  it('shows the same worked example as the page, with the answer the code gives', () => {
+    const labels = [...manual.matchAll(/<li class="d ([WFSM])">/g)].map((m) => m[1]);
+    expect(labels).toEqual(EXAMPLE_DAYS.map((x) => x.label));
+    const n = (l: string) => labels.filter((x) => x === l).length;
+    expect(manual).toContain(`<b>${Math.round(((n('W') + n('F')) / (n('W') + n('F') + n('S'))) * 1000) / 10}%</b>`);
   });
 });

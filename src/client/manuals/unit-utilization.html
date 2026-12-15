@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unit Utilization Manual</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an engineering manual, calm and exact, every rule and number stated once.
+   IDEA: a bound technical bulletin: numbered chapters, ruled tables, formula boxes.
+   PICTURE: one unit's sixteen days in a row, each day with its one label.
+   COLOUR and TYPE: white, ink, one deep teal; Libre Caslon for titles, Inter for text.
+   LAYOUT: title band, section links, single reading column up to 860px, wide tables scroll. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e6ecec);--muted:light-dark(#555b63,#9fb0b2);--teal:light-dark(#0b5d63,#5cc0c6);--rule:light-dark(#d9dde0,#26363a);--soft:light-dark(#f2f6f6,#13201f);--red:light-dark(#b3261e,#ff8a80);--amber:light-dark(#8a6100,#f2c14e);--green:light-dark(#1d6b3a,#7bd89b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Libre Caslon Text",Georgia,serif;font-weight:400;line-height:1.15;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,52px);margin:0 0 12px}
+h2{font-size:32px;margin:56px 0 12px;padding-top:16px;border-top:2px solid var(--teal)}
+h3{font-size:22px;margin:32px 0 8px}
+h4{font:600 16px/1.4 Inter,sans-serif;margin:22px 0 6px}
+a{color:var(--teal)}
+p,li{max-width:72ch}
+.top{background:light-dark(#0b5d63,#0a3e42);color:#fff;padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.top p{color:#e3f1f1;margin:0;max-width:64ch}
+.top .meta{margin-top:14px;font-size:14px;color:#cfe6e6}
+nav.scroll{display:flex;gap:6px 18px;flex-wrap:nowrap;padding:12px max(5vw,16px);border-bottom:1px solid var(--rule);background:var(--bg);font-size:14px;white-space:nowrap}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2;flex-wrap:wrap}}
+main{max-width:860px;margin:0 auto;padding:8px max(4vw,16px) 80px}
+.f{background:var(--soft);border-left:3px solid var(--teal);padding:12px 16px;margin:14px 0;font:15px/1.7 "Cambria Math","STIX Two Math",Georgia,serif;overflow-x:auto;white-space:pre}
+.f i{font-style:italic}
+.note{border:1px solid var(--rule);padding:12px 16px;margin:16px 0;font-size:15px}
+.note b:first-child{color:var(--teal)}
+table{border-collapse:collapse;width:100%;margin:12px 0 18px;font-size:14px}
+th,td{border-bottom:1px solid var(--rule);padding:7px 8px;text-align:left;vertical-align:top}
+th{font-weight:600;color:var(--muted);border-bottom:2px solid var(--ink)}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+code{font:14px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}.scroll a{flex:none}
+.fig{margin:20px 0 8px}
+.fig svg{width:100%;height:auto;display:block}
+.cap{font-size:14px;color:var(--muted);margin:4px 0 20px}
+.r{color:var(--red);font-weight:600}.y{color:var(--amber);font-weight:600}.g{color:var(--green);font-weight:600}
+ol.steps li{margin-bottom:8px}
+html{scroll-padding-top:72px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}.f{font-size:14px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<style>
+ol.days{list-style:none;display:flex;gap:4px;padding:0;margin:16px 0 6px;overflow-x:auto;max-width:none}
+ol.days li{flex:none;width:44px;max-width:none;display:grid;justify-items:center;gap:2px;font-size:12px;color:var(--muted)}
+ol.days b{display:grid;place-items:center;width:100%;height:32px;border-radius:3px;font:700 14px ui-monospace,Consolas,monospace}
+ol.days i{font-style:normal;height:16px}
+.W b,.k.W{background:light-dark(#cdebd3,#1f5a34);color:light-dark(#0f4a22,#d7f5df)}
+.F b,.k.F{background:light-dark(#ffe9a8,#6b5200);color:light-dark(#5a4300,#ffe9a8)}
+.S b,.k.S{background:light-dark(#fbd0cd,#5c1f1b);color:light-dark(#7a1a14,#ffd9d6)}
+.M b,.k.M{background:light-dark(#e6e9eb,#2a3538);color:var(--muted)}
+.k{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:3px;font:700 13px ui-monospace,Consolas,monospace;margin-right:6px}
+.band{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<header class="top">
+<h1>Unit Utilization</h1>
+<p>User manual and calculation reference for the Utilization page of the SLK Operations Hub: what every figure means, how each day of a unit is counted, and how to read, filter and export the page.</p>
+<p class="meta">App release 6z.94 · Equipment → Utilization · Figures are worked out from the jobs and the unit events on the Schedule.</p>
+</header>
+<nav class="scroll" aria-label="Sections">
+<a href="#overview">Overview</a><a href="#start">Quick start</a><a href="#days">Day labels</a><a href="#formula">The formula</a><a href="#example">Worked example</a><a href="#rules">Counting rules</a><a href="#page">The page</a><a href="#months">Months and filters</a><a href="#exports">Exports</a><a href="#crew">Crew</a><a href="#data">Keeping it right</a><a href="#faq">Questions</a><a href="#limits">Limits</a>
+</nav>
+<main>
+
+<h2 id="overview">1. What it shows</h2>
+<p>The page answers one question: <b>of the days each slickline unit could have worked, how many did it work?</b> It gives the answer per unit and month, per unit, per month and for the whole fleet, and all four come from the same day counts, so they always agree.</p>
+<p>It is under <b>Equipment → Utilization</b>. Anyone with the Utilization tab can open it. People see the units and jobs of their own countries only.</p>
+<div class="note"><b>In one line.</b> Utilization % = (working days + standby on field days) ÷ available days. Maintenance, loan, transferred and junk days are not available days.</div>
+
+<h2 id="start">2. Quick start</h2>
+<ol class="steps">
+<li>Open <b>Equipment → Utilization</b>. The page opens on <b>Year to date</b>.</li>
+<li>Read the bars at the top: one per month, for the whole fleet. Pick a bar to see that month’s best used units and areas.</li>
+<li>Read the six figures under <b>1. Units utilization</b>.</li>
+<li>Go down to the heatmap. Each row is a unit, each column a month. Hold the pointer on a cell to see its jobs and days.</li>
+<li>Narrow with the filter bar if you need one account, area, service or unit.</li>
+<li>Use <b>Download report</b> for a PDF, <b>XLSX</b> for the numbers, or <b>Print</b>.</li>
+</ol>
+
+<h2 id="days">3. The four day labels</h2>
+<p>Every calendar day of a unit, weekends included, gets exactly one label. When more than one could apply, the first in this table wins.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Label</th><th>Name</th><th>A day gets it when</th><th>Counts as</th></tr></thead>
+<tr><td><span class="k M">M</span></td><td>Not available</td><td>The unit has a maintenance event, or a Loan, Transferred or Junk status, on that day.</td><td>Taken out of the month</td></tr>
+<tr><td><span class="k W">W</span></td><td>Working</td><td>The day is between one day before a job’s arrival on site and two days after the job’s end date.</td><td>Active and available</td></tr>
+<tr><td><span class="k F">F</span></td><td>Standby on field</td><td>The unit has a Backup on location status and the day is not a working day already.</td><td>Active and available</td></tr>
+<tr><td><span class="k S">S</span></td><td>Standby in shop</td><td>None of the above: the unit is in service with no job and no field standby.</td><td>Available, not active</td></tr>
+</table></div>
+<h3>Working days in detail</h3>
+<ul>
+<li><b>Start of the window:</b> the day of <b>Arrival at site</b> on the job’s Execution stage, less one day to mobilise. If the job has no arrival time yet, the job’s start date is used.</li>
+<li><b>End of the window:</b> the job’s end date, plus two days to demobilise. If the job has no end date, its start date is used.</li>
+<li><b>Overlaps:</b> two jobs on the same unit on the same day count that day once.</li>
+<li><b>Month ends:</b> a window that crosses into the next month puts each day in its own month.</li>
+<li><b>Canceled jobs</b> give no working days. Planned and ongoing jobs do, so the current and coming months show booked work.</li>
+</ul>
+
+<h2 id="formula">4. The formula</h2>
+<div class="f">Available days = W + F + S        (calendar days − M)
+Active days    = W + F
+Utilization %  = Active days ÷ Available days × 100        (one decimal)</div>
+<p>The same formula is used everywhere on the page, each time on summed days:</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Figure</th><th>Days it sums</th></tr></thead>
+<tr><td>A heatmap cell</td><td>One unit, one month</td></tr>
+<tr><td>A unit’s Avg util %</td><td>One unit, all months shown</td></tr>
+<tr><td>The Average row and the bars</td><td>All units, one month</td></tr>
+<tr><td>Fleet utilization</td><td>All units, all months shown</td></tr>
+</table></div>
+<p>One figure is different on purpose: <b>Avg (per unit-month)</b> is the plain average of the heatmap cells. It weighs a 28-day cell and a 31-day cell the same, and a unit with ten available days the same as one with thirty, so it can differ a little from Fleet utilization.</p>
+<p>When a unit has no available day in a month (for example a whole month in maintenance), there is nothing to divide by and the cell shows a dash.</p>
+
+<h2 id="example">5. Worked example</h2>
+<p>One unit over 16 days. Job A arrives on D3 and ends on D6. The unit is in maintenance on D10 and D11, is a backup on location on D12 and D13, and job B arrives on D15.</p>
+<ol class="days" aria-label="Example days"><li class="d S"><span>D1</span><b>S</b><i></i></li><li class="d W"><span>D2</span><b>W</b><i>−1d</i></li><li class="d W"><span>D3</span><b>W</b><i>Arrive</i></li><li class="d W"><span>D4</span><b>W</b><i></i></li><li class="d W"><span>D5</span><b>W</b><i></i></li><li class="d W"><span>D6</span><b>W</b><i>End</i></li><li class="d W"><span>D7</span><b>W</b><i>+1d</i></li><li class="d W"><span>D8</span><b>W</b><i>+2d</i></li><li class="d S"><span>D9</span><b>S</b><i></i></li><li class="d M"><span>D10</span><b>M</b><i></i></li><li class="d M"><span>D11</span><b>M</b><i></i></li><li class="d F"><span>D12</span><b>F</b><i></i></li><li class="d F"><span>D13</span><b>F</b><i></i></li><li class="d W"><span>D14</span><b>W</b><i>−1d</i></li><li class="d W"><span>D15</span><b>W</b><i>Arrive</i></li><li class="d W"><span>D16</span><b>W</b><i></i></li></ol>
+<p class="cap">Job A fills D2 to D8: one day before arrival to two days after the end. Job B starts on D14 and goes on.</p>
+<div class="scroll"><table>
+<thead><tr><th>Label</th><th class="n">Days</th><th>Which</th></tr></thead>
+<tr><td><span class="k W">W</span>Working</td><td class="n">10</td><td>D2 to D8 (job A), D14 to D16 (job B)</td></tr>
+<tr><td><span class="k F">F</span>Standby on field</td><td class="n">2</td><td>D12, D13</td></tr>
+<tr><td><span class="k S">S</span>Standby in shop</td><td class="n">2</td><td>D1, D9</td></tr>
+<tr><td><span class="k M">M</span>Not available</td><td class="n">2</td><td>D10, D11</td></tr>
+</table></div>
+<div class="f">Available days = 10 + 2 + 2 = 14        (16 calendar days − 2 not available)
+Utilization %  = (10 + 2) ÷ 14 = <b>85.7%</b></div>
+<p>The same example opens on the page under <b>How these numbers are calculated</b>.</p>
+
+<h2 id="rules">6. Counting rules</h2>
+<h3>Jobs and operating hours</h3>
+<p>A job is counted <b>once, in the month of its end date</b> (its start date while it has no end date). Its operating hours go to the same month. Only jobs with a unit are counted, and canceled jobs never are. This is why a month can show working days and no job: the job’s days fall in it but the job ended in the next month.</p>
+<h3>Which units are in the figures</h3>
+<ul>
+<li>The rows are the <b>active units in WIREGUARD</b> for your countries.</li>
+<li><b>Before its first activity</b> a unit is not in the fleet yet: the months before its first job or its first unit event show a dash and are left out of every sum. The first activity is looked up over all jobs, whatever the filters.</li>
+<li><b>Units with no job and no unit event at all</b> are not in the heatmap or the figures. They are named in the line under the heatmap, so nothing disappears without a trace.</li>
+</ul>
+<h3>Colour bands</h3>
+<table>
+<thead><tr><th>Band</th><th>Utilization</th></tr></thead>
+<tr><td><span class="band" style="background:#2e9e55"></span>Green</td><td>75% and over</td></tr>
+<tr><td><span class="band" style="background:#e3b23c"></span>Yellow</td><td>50% to under 75%</td></tr>
+<tr><td><span class="band" style="background:#e8853a"></span>Orange</td><td>25% to under 50%</td></tr>
+<tr><td><span class="band" style="background:#d9534f"></span>Red</td><td>Under 25%</td></tr>
+<tr><td>—</td><td>Not in the fleet yet, or no available day</td></tr>
+</table>
+
+<h2 id="page">7. The page, part by part</h2>
+<h3>Average fleet utilization per month</h3>
+<p>One bar per month, in the band colour, with the percentage above it. Pick a bar to open the month’s details:</p>
+<ul>
+<li><b>Best used units:</b> the units from most to least used that month, with active over available days. The first eight are listed; the XLSX has all of them.</li>
+<li><b>Best used areas:</b> the areas by operating hours of the jobs that ended that month, with the number of jobs.</li>
+</ul>
+<h3>The six figures</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Figure</th><th>What it is</th></tr></thead>
+<tr><td>Fleet utilization</td><td>Active ÷ available days over every unit and month shown.</td></tr>
+<tr><td>Avg (per unit-month)</td><td>The average of the heatmap cells.</td></tr>
+<tr><td>Jobs (units)</td><td>Jobs with a unit that ended in the months shown.</td></tr>
+<tr><td>Op. hours</td><td>Operating hours of those jobs.</td></tr>
+<tr><td>Best unit</td><td>The unit with the highest Avg util %.</td></tr>
+<tr><td>Lowest unit</td><td>The unit with the lowest Avg util %.</td></tr>
+</table></div>
+<h3>The heatmap</h3>
+<p>A row per unit and a column per month. Each row ends with the unit’s jobs, its Avg util %, and its working / field standby / shop standby days with a bar in three colours. Under the units are five rows: <b>Average</b>, <b>Total jobs</b>, <b>Working days</b>, <b>Standby, field</b> and <b>Standby, shop</b>, each with its total at the end.</p>
+<p>Holding the pointer on a cell shows the unit, the month, the jobs, and the working, field standby, shop standby, not available and available days. On a phone the table scrolls sideways and the unit column stays in place.</p>
+
+<h2 id="months">8. Months and filters</h2>
+<h3>Which months are shown</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>You pick</th><th>Months shown</th></tr></thead>
+<tr><td>This month</td><td>The current month.</td></tr>
+<tr><td>3 months</td><td>The current month and the two before it.</td></tr>
+<tr><td>Year to date</td><td>January to the current month.</td></tr>
+<tr><td>All time</td><td>From the first activity to the current month, or to the last booked job if that is later.</td></tr>
+<tr><td>A Year in the filter bar</td><td>That whole year, January to December. The period buttons are hidden while a year is picked.</td></tr>
+<tr><td>A Month in the filter bar</td><td>Only those months, inside the period or the year picked.</td></tr>
+</table></div>
+<p>Whole calendar months are always used. In the current month the days still to come are counted as well: as working days where a job is booked, as shop standby otherwise. Read the current month as “so far, plus what is booked”.</p>
+<h3>The other filters</h3>
+<ul>
+<li><b>Unit #</b> shows only the units picked. Every figure is then for those units.</li>
+<li><b>Account, Area, Service domain, Service, SDM, Conveyance</b> narrow the <i>jobs</i>. The unit’s days on other work then show as standby in shop, so the page reads “how much of the fleet’s time went to this account”, not “how busy the fleet was”.</li>
+<li>The filters are kept in the address, so a filtered view can be bookmarked or sent to someone.</li>
+</ul>
+
+<h2 id="exports">9. Exports</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Button</th><th>What you get</th></tr></thead>
+<tr><td>Download report</td><td>A PDF, A4 landscape: the six figures, the heatmap with its total rows, how the numbers are worked out, and any units left out. Long periods wrap twelve months to a block.</td></tr>
+<tr><td>XLSX</td><td>Three sheets: <b>Utilization %</b> (the heatmap and totals), <b>Days by unit and month</b> (jobs, hours and every day count per cell) and <b>Summary</b> (the six figures and the months covered).</td></tr>
+<tr><td>Print</td><td>The page as it is on screen, with the worked example opened.</td></tr>
+<tr><td>XLSX in a month’s details</td><td>Two sheets for that month: Units and Areas, in rank order.</td></tr>
+</table></div>
+<p>All exports follow the period and the filters on screen.</p>
+
+<h2 id="crew">10. Crew utilization</h2>
+<p>The second section of the page is a chart of the crew’s average utilization per month. For each field person (supervisors, operators, assistant operators and helpers on the roster):</p>
+<div class="f">Busy days    = days crewed on a job, from arrival − 1 day to end + 2 days, each day once
+On-duty days = days in the month × rotation share        (60/30 = two thirds)
+Utilization  = Busy days ÷ On-duty days, never above 100%</div>
+<p>The month’s figure is the average over everyone on the roster. A person with no job that month counts as 0%, so idle people pull the average down.</p>
+
+<h2 id="data">11. Keeping the numbers right</h2>
+<p>The page only reads. Its numbers are as good as four things entered elsewhere:</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>What</th><th>Where it is set</th><th>What goes wrong if it is missing</th></tr></thead>
+<tr><td>The job’s unit</td><td>Job → Design</td><td>The job is not counted for any unit.</td></tr>
+<tr><td>Start and end dates</td><td>Job → Design</td><td>With no end date the job counts as one day and stays in its start month.</td></tr>
+<tr><td>Arrival at site</td><td>Job → Execution</td><td>The start date is used, which can be a day or more off.</td></tr>
+<tr><td>Maintenance and unit status</td><td>Schedule → Maintenance event, Unit status event</td><td>Maintenance days count as shop standby and lower the unit; field standby is not credited.</td></tr>
+</table></div>
+<p>A status event with no end date stays open: a unit on Loan with no end is not available from the start date onward, every month, until the event is ended.</p>
+
+<h2 id="faq">12. Common questions</h2>
+<h4>Why does a month show working days and no jobs?</h4>
+<p>The job’s days are in that month, and the job ended in the next one, where it is counted.</p>
+<h4>Why is a unit’s first month a dash?</h4>
+<p>Its first job or event came later. Months before that are not held against it.</p>
+<h4>Why is a unit missing from the heatmap?</h4>
+<p>It is inactive in WIREGUARD, outside your countries, or it has no job and no event yet (then it is named under the heatmap).</p>
+<h4>Why is the fleet figure lower when I pick an account?</h4>
+<p>Only that account’s jobs count as working days; the rest of each unit’s time shows as standby.</p>
+<h4>Why do Fleet utilization and Avg (per unit-month) differ?</h4>
+<p>The first divides summed days; the second averages the cell percentages. See section 4.</p>
+<h4>Why is this month so low?</h4>
+<p>The whole month is counted, and the days still to come with no job booked are shop standby.</p>
+<h4>Can utilization go over 100%?</h4>
+<p>No. A day is counted once, however many jobs share it.</p>
+
+<h2 id="limits">13. Limits</h2>
+<ul>
+<li>Days are whole days. A two-hour job and a twenty-hour day both make one working day; operating hours are shown beside them for that reason.</li>
+<li>Mobilisation and demobilisation are fixed at one and two days for every job and distance.</li>
+<li>The page does not judge whether standby was avoidable. It shows where the days went.</li>
+<li>Up to 120 months are shown at once.</li>
+</ul>
+
+</main>
+<script>{
+// Section links scroll this page only. Inside the app the page sits in a frame whose address is the app's,
+// so a plain #link would load another page instead of moving down, and scrollIntoView would move the app too.
+document.addEventListener('click',e=>{
+  const a=e.target.closest('a[href^="#"]');if(!a)return;
+  const t=document.getElementById(a.getAttribute('href').slice(1));if(!t)return;
+  e.preventDefault();
+  const nav=document.querySelector('nav.scroll'),top=nav&&getComputedStyle(nav).position==='sticky'?nav.offsetHeight+8:8;
+  window.scrollTo({top:t.getBoundingClientRect().top+window.scrollY-top,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+  t.setAttribute('tabindex','-1');t.focus({preventScroll:true});
+});
+}</script>
+</body>
+</html>

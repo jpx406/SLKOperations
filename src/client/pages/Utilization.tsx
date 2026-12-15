@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, FileDown, FileSpreadsheet, Printer, Trophy } from 'lucide-react';
+import { BookOpen, ChevronRight, FileDown, FileSpreadsheet, Printer, Trophy } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { filtersToQuery } from '../../shared/filters';
 import { crewUtilization, type Assignment, type Person } from '../../shared/people';
@@ -13,7 +13,7 @@ import { BarChart, KpiTile, saveFile } from '../components/charts';
 import { Dialog } from '../components/Dialog';
 import { FilterBar, useFilters } from '../components/FilterBar';
 import { Banner, Button, Card, PageTitle, Skeleton, cx } from '../components/ui';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { PeriodPicker } from './Statistics';
 
 // Service Quality: Utilization (S15). The units part follows the WL Hub's fleet section: a bar per month, six
@@ -320,6 +320,7 @@ export function Utilization() {
             <Button size="sm" variant="primary" onClick={report} loading={busy} disabled={!fleet?.rows.length}><FileDown aria-hidden className="size-4" />Download report</Button>
             <Button size="sm" onClick={() => fleet && saveFile(`unit-utilization-${today()}.xlsx`, exportWorkbook(fleet), XLSX)} disabled={!fleet?.rows.length}><FileSpreadsheet aria-hidden className="size-4" />XLSX</Button>
             <Button size="sm" onClick={() => window.print()}><Printer aria-hidden className="size-4" />Print</Button>
+            <Link to="/quality/utilization/manual" className="inline-flex h-(--layout-control-sm) items-center gap-1.5 rounded-md border border-border-strong bg-surface-2 px-3 text-xs font-semibold hover:bg-surface-3"><BookOpen aria-hidden className="size-3.5" />Manual</Link>
           </span>
         </div>
       }><span id="util-title">Unit utilization</span></PageTitle>

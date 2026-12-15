@@ -1,5 +1,5 @@
 import { ArrowLeft, FileDown } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import manual from '../manuals/deployment-simulation.html?raw';
 import { saveFile } from '../api';
@@ -29,6 +29,23 @@ export function RunManual() {
       {/* the page is our own bundled file; the same origin lets a phone lay it out at the frame's width */}
       <iframe title="Deployment Simulation manual" srcDoc={doc} sandbox="allow-same-origin allow-scripts allow-popups allow-popups-to-escape-sandbox"
         className="block h-[calc(100dvh-10rem)] min-h-[28rem] w-full rounded-lg border border-border" />
+    </section>
+  );
+}
+
+/** The Unit utilization manual (6z.94): every figure and counting rule of Equipment → Utilization, inside the app. */
+export function UtilizationManual() {
+  const [html, setHtml] = useState<string | null>(null);
+  useEffect(() => { void import('../manuals/unit-utilization.html?raw').then((m) => setHtml(m.default)); }, []);
+  const doc = useMemo(() => (html ? forApp(html, document.documentElement.dataset.theme) : null), [html]);
+  return (
+    <section aria-labelledby="um-title">
+      <PageTitle aside={<>
+        <Link to="/quality/utilization" className={btnLink}><ArrowLeft aria-hidden className="size-4" />Utilization</Link>
+        <Button size="sm" disabled={!html} onClick={() => html && saveFile('unit-utilization-manual.html', html, 'text/html')}><FileDown aria-hidden className="size-3.5" />Save a copy</Button>
+      </>}><span id="um-title">Unit utilization manual</span></PageTitle>
+      {doc && <iframe title="Unit utilization manual" srcDoc={doc} sandbox="allow-same-origin allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        className="block h-[calc(100dvh-10rem)] min-h-[28rem] w-full rounded-lg border border-border" />}
     </section>
   );
 }

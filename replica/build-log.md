@@ -2306,3 +2306,11 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - **Kept as it was:** the crew utilization chart the page already had, now a second section under the units. Not copied from the WL Hub.
 
 **Verified:** `npm run check` (707 Node, 69 Worker tests); the changed capabilities page looked at; in the preview with sample jobs and four unit events: the page at 1440 px and 390 px, the month dialog, the worked example, the unit filter with All time, the PDF and the XLSX; no console errors, no sideways scroll.
+
+## 6z.94 Unit utilization manual in the app
+
+- **Owner's request:** the manuals follow the update. The repo had no manual for Utilization, so it gets one, opened inside the app like the Deployment Simulation manual.
+- **Manual** on the Utilization page opens `/quality/utilization/manual` (`src/client/manuals/unit-utilization.html`, loaded only when opened): what the page shows, a quick start, the four day labels and which wins, the formula and where each figure uses it, the 16-day worked example, the counting rules (job month, first activity, units left out, colour bands), the page part by part, months and filters, exports, crew utilization, what must be entered for the numbers to be right, common questions and limits. **Save a copy** keeps it as a file. The help says where it is.
+- `tests/utilization.test.ts`: every section link has its section, and the manual's worked example has the same days as the page and the answer the code gives.
+
+**Verified:** `npm run check`; in the preview, Manual from the Utilization page, section links clicked, at 1440 px and 390 px: no console errors, no sideways scroll in the page or the manual.
