@@ -4,7 +4,7 @@
 export const meta = {
   title: 'SLK Operations Hub',
   docTitle: 'SLK Operations Hub — Capabilities',
-  release: '6z.91',
+  release: '6z.93',
   date: 'December 2026',
   footer: 'SLK Operations Hub · Capabilities · release 6z.93 · December 2026',
 };
