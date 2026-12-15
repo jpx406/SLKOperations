@@ -2301,6 +2301,8 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - **Page (`pages/Utilization.tsx`, out of `People.tsx`):** a bar per month in the band colours, a month's best used units and areas in a dialog with its own XLSX, six figures (fleet, average per unit-month, jobs, operating hours, best and lowest unit), the 16-day worked example, the heatmap with jobs, average and a working / field / shop bar per unit, and the five total rows. Download report makes a PDF (`utilizationPdf.ts`), XLSX has three sheets.
 - **Months:** the period buttons, or Year and Month from the filter bar when a year is picked. The jobs are no longer cut by start date here, so a job that started the month before fills its days.
 - **API:** `/api/stats` also returns each unit's first job day (`unitFirst`), whatever the filters.
+- **Owner's decisions:** keep the crew chart; deploy.
+- **Documents:** the help has a Unit utilization section (the AI Agent reads it too); the capabilities PDF and PowerPoint say what the page does now (rebuilt from `content.mjs`, release 6z.93); `replica/features.csv` updated.
 - **Kept as it was:** the crew utilization chart the page already had, now a second section under the units. Not copied from the WL Hub.
 
-**Verified:** `npm run check` (707 Node, 69 Worker tests); in the preview with sample jobs and four unit events: the page at 1440 px and 390 px, the month dialog, the worked example, the unit filter with All time, the PDF and the XLSX; no console errors, no sideways scroll.
+**Verified:** `npm run check` (707 Node, 69 Worker tests); the changed capabilities page looked at; in the preview with sample jobs and four unit events: the page at 1440 px and 390 px, the month dialog, the worked example, the unit filter with All time, the PDF and the XLSX; no console errors, no sideways scroll.

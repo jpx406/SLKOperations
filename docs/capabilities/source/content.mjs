@@ -1,12 +1,12 @@
 // Content of "SLK Operations Hub — Capabilities". One source for the PDF (build-html.mjs) and the PowerPoint
-// (build-pptx.mjs). Only what is built as of release 6z.91. Plain, short English.
+// (build-pptx.mjs). Only what is built as of release 6z.93. Plain, short English.
 
 export const meta = {
   title: 'SLK Operations Hub',
   docTitle: 'SLK Operations Hub — Capabilities',
   release: '6z.91',
   date: 'December 2026',
-  footer: 'SLK Operations Hub · Capabilities · release 6z.91 · December 2026',
+  footer: 'SLK Operations Hub · Capabilities · release 6z.93 · December 2026',
 };
 
 // Area colours: one per menu group, taken from the app's Sunlight palette.
@@ -85,7 +85,7 @@ export const overview = {
     { t: 'Fleet efficiency', d: 'op hours ÷ (op hours + NPT)' },
     { t: 'Man-hours · travel', d: 'op hours × people · distance × 2' },
     { t: 'Q-Incident severity', d: 'under 4 h Light · 4–24 h Serious · 24–48 h Major · over 48 h Catastrophic' },
-    { t: 'Unit utilization', d: 'active ÷ available days (mob −1, demob +2; maintenance, loan, junk left out)' },
+    { t: 'Unit utilization', d: '(working + field standby) ÷ available days (mob −1, demob +2; maintenance, loan, junk left out)' },
     { t: 'Signed approval', d: 'SHA-256 fingerprint + seal, re-checked every time it is shown' },
   ],
 };
@@ -504,7 +504,7 @@ export const pages = [
     does: [
       "Wires: remaining length, life %, latest test, drum MPI, alerts; each wire's trips, impacts, cuts, tension limit and today's pre-job test",
       'Wire KPIs: the KPIs ported from WIREGUARD',
-      'Utilization: crew busy ÷ on-duty days, fleet active ÷ available days, unit × month heatmap',
+      'Utilization: each unit day is working, field standby, shop standby or not available; month bars, best units and areas, unit × month heatmap with day totals; crew busy ÷ on-duty days',
       'Reconciliation: nine checks of each job against WIREGUARD runs (no runs, other drum or wire, dates, depth, jarring, wire cut…)',
       'Fix in SLK Ops: link or unlink runs, explain, reopen; findings close once fixed',
       'Assets Inventory: add, edit, switch off; pressure test due after 180 days',
@@ -512,7 +512,7 @@ export const pages = [
     outputs: [
       'Morning digest by email to SDMs and managers after the 04:00 check',
       'Findings banners on the Schedule and Job board; tables per unit and per SDM',
-      'Utilization XLSX and print',
+      'Utilization PDF report, XLSX and print',
       'Warning on Wire KPIs if WIREGUARD changes its KPI code',
     ],
     rules: [
