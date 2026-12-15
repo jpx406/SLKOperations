@@ -80,7 +80,7 @@ const router = createBrowserRouter([
       { path: 'operation/failure-roster', ...page(() => import('./pages/FailureRoster'), 'FailureRoster') },
       { path: 'quality/statistics', ...page(() => import('./pages/Statistics'), 'Statistics') },
       { path: 'quality/npt', ...page(() => import('./pages/Statistics'), 'NptAnalysis') },
-      { path: 'quality/utilization', ...page(() => import('./pages/People'), 'Utilization') },
+      { path: 'quality/utilization', ...page(() => import('./pages/Utilization'), 'Utilization') },
       // the Competency Framework System, converted to slickline (6z.34)
       { path: 'competency', ...page(() => import('./pages/CompetencyModule'), 'CompetencyModule') },
       { path: 'career', ...page(() => import('./pages/CompetencyModule'), 'CompetencyModule', { mode: 'career' }) },

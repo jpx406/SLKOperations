@@ -2293,3 +2293,14 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - `tests/runManual.test.ts`: every section link has its section, and the manual handles the links itself.
 
 **Verified:** `npm run check` (729 Node, 69 Worker tests); in the preview, a section link clicked from code scrolled the manual to its section and the frame stayed on the manual. A real mouse click could not be tested there because the preview pane stopped redrawing.
+
+## 6z.93 Unit utilization laid out like the WL Hub's fleet section
+
+- **Owner's request:** make Utilization like the WL Operations Hub's page, the units part only, without copying its crew utilization.
+- **Day counts (`src/shared/utilization.ts`):** every day of a unit is working (arrival minus one day to end plus two), standby on field (Backup on location), standby in shop, or not available (maintenance, loan, transferred, junk). Utilization = (working + field standby) ÷ available. A job is counted in the month of its end date. Months before a unit's first activity are left out, and so are active units with no job and no status event yet (listed under the heatmap). The cells, row averages, Average row, bars and the fleet figure all sum the same days.
+- **Page (`pages/Utilization.tsx`, out of `People.tsx`):** a bar per month in the band colours, a month's best used units and areas in a dialog with its own XLSX, six figures (fleet, average per unit-month, jobs, operating hours, best and lowest unit), the 16-day worked example, the heatmap with jobs, average and a working / field / shop bar per unit, and the five total rows. Download report makes a PDF (`utilizationPdf.ts`), XLSX has three sheets.
+- **Months:** the period buttons, or Year and Month from the filter bar when a year is picked. The jobs are no longer cut by start date here, so a job that started the month before fills its days.
+- **API:** `/api/stats` also returns each unit's first job day (`unitFirst`), whatever the filters.
+- **Kept as it was:** the crew utilization chart the page already had, now a second section under the units. Not copied from the WL Hub.
+
+**Verified:** `npm run check` (707 Node, 69 Worker tests); in the preview with sample jobs and four unit events: the page at 1440 px and 390 px, the month dialog, the worked example, the unit filter with All time, the PDF and the XLSX; no console errors, no sideways scroll.

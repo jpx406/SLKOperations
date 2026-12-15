@@ -20,7 +20,7 @@ stats.get('/', async (c) => {
   const allBinds: unknown[] = [countries, ...binds];
   if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) { all.push('j.start_date >= ?'); allBinds.push(from); }
   if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) { all.push('j.start_date <= ?'); allBinds.push(to); }
-  const [rows, units, events] = await c.env.DB.batch([
+  const [rows, units, events, firsts] = await c.env.DB.batch([
     c.env.DB.prepare(
       `SELECT j.id, j.ticket_no, j.well, j.status, j.start_date, j.end_date, j.arrived_at, j.unit_number,
               coalesce((SELECT full_name FROM user_roles u WHERE u.username = j.sdm_username), j.sdm_username) AS sdm,
@@ -37,12 +37,19 @@ stats.get('/', async (c) => {
       `SELECT unit_number, kind, starts_on, ends_on FROM unit_events WHERE country IN (SELECT value FROM json_each(?1))
          AND (?2 IS NULL OR ends_on >= ?2) AND (?3 IS NULL OR starts_on <= ?3)`,
     ).bind(countries, from ?? null, to ?? null),
+    // each unit's first day on a job ever, whatever the filters: Utilization leaves out the months before it
+    c.env.DB.prepare(
+      `SELECT unit_number, min(coalesce(substr(arrived_at, 1, 10), start_date)) AS first FROM jobs
+        WHERE deleted_at IS NULL AND status <> 'canceled' AND start_date IS NOT NULL AND unit_number IS NOT NULL
+          AND country IN (SELECT value FROM json_each(?)) GROUP BY unit_number`,
+    ).bind(countries),
   ]);
   const split = (v: unknown) => (v ? String(v).split('\u001f') : []);
   return c.json({
     rows: (rows.results as Record<string, unknown>[]).map((r) => ({ ...r, services: split(r.services), domains: split(r.domains), crew: split(r.crew) })),
     units: (units.results as { unit_number: string }[]).map((u) => u.unit_number),
     events: events.results,
+    unitFirst: Object.fromEntries((firsts.results as { unit_number: string; first: string }[]).map((r) => [r.unit_number, r.first])),
   });
 });
 
