@@ -13,7 +13,7 @@ import { ApiError, api, formatDate, saveFile } from '../../api';
 import { BarChart, KpiTile } from '../../components/charts';
 import { Banner, Button, Card, EmptyState, Field, Skeleton, cx, inputClass, inputSized } from '../../components/ui';
 import { Dialog, RevPill, isEditable, linkBtn, today, uploadFile, type Library } from './common';
-import { CompanyTemplates } from './Copies';
+import { CompanyTemplates, CopyRequests } from './Copies';
 
 // Document control screens for the Knowledge Hub (6z.14), after the NESR Document Control app: the approval queue,
 // the document register (with its export), the archive of retired documents, the reference manuals library,
@@ -56,6 +56,7 @@ export function Queue({ onOpen }: { onOpen: (id: string) => void }) {
   );
   return (
     <div className="flex flex-col gap-4">
+      <CopyRequests onOpen={onOpen} />
       <Card className="p-0">
         <h2 className="border-b border-border px-4 py-2.5 font-display text-base font-bold">Waiting on you <span className="font-mono text-xs font-normal text-text-muted">{mine.length}</span></h2>
         {mine.length ? list(mine) : <p className="px-4 py-3 text-sm text-text-muted">Nothing is waiting on you.</p>}

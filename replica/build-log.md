@@ -2329,3 +2329,14 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
   - `checkConversion` compares the copy with the NESR file: section titles (count, none emptied), table of contents (still there, same number of lines, each line matching a title, every link landing on a bookmark), and pictures (as many, each with its file). What it finds is shown after Make copies and written to the audit line.
 
 **Verified:** `npm run check`; stamped sample pages at 0° and 90° rendered and looked at; the owner's NESR-8000-SOP-02 Rev 4 Word file run through `makeCompanyCopy` with the SAPESCO header and footer and opened in LibreOffice: 25 pages, every 5.x title on the same page as its flowchart as in the NESR file (before: 26 pages, 5.6 alone on page 11), no problems found by the check. Not opened in Word, and the new warning banner was not checked in the browser.
+
+## 6z.96 Company copies are made again from the same revision only with an admin's approval
+
+- **Owner's request:** "don't allow to regenerate the copies, allow to generate the files of same review with Admin approval". Owner's choice: an editor asks, an admin approves.
+- **Rule** (`remakeNeeded`): a SAPESCO, Gulf Energy or NESR copy already made from this NESR revision (or a later one) is not made again by Make copies. That company comes back as "already made from Rev N. An admin has to approve making it again." A copy behind its NESR source is still made as before.
+- **Request:** in the Make copies result, an editor writes why and sends "Ask an admin to approve" (`POST /api/knowledge/:id/copies/requests`). One request at a time per document and company. Requests are kept in the settings table (`copy_requests`), no migration.
+- **Queue:** Doc Control › Queue shows "Copies to make again" (`GET /api/knowledge/copy-requests`): admins see every request that waits, with Approve and make it or Refuse (with an optional note); others see their own and how it was decided. Pending requests count in an admin's queue badge.
+- **Approve** (`POST /api/knowledge/copy-requests/:id/approve`) makes the copy again at once: a draft copy is remade in place (the old Word file is kept, superseded); a published copy gets a new draft revision (Rev N+1, footer showing that revision) that goes for review and approval again. If the copy can't be made, the request stays waiting and the admin sees why. An admin can also make it again directly from Make copies by giving a reason.
+- **Audit:** the request, the approval or refusal, and on the copy "made again (approved by …, asked by …: reason)".
+
+**Verified:** `npm run check` (715 Node, 72 Worker tests; `tests/worker/companyCopies.test.ts`: first copy, refused remake, request, duplicate request, editor can't approve, admin approves and the draft is remade in place, refusal, published copy remade as a new draft revision). Not checked in the browser.

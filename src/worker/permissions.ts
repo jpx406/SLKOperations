@@ -180,6 +180,9 @@ export const WRITE_RULES: { method: string; re: RegExp; menu: string; action: ke
   { method: 'PUT', re: /^\/api\/knowledge\/(settings|people\/[^/]+)$/, menu: 'knowledge_hub', action: 'view' },
   // company copies (6z.21): editors make them; the routes keep the templates to admins
   { method: 'POST', re: /^\/api\/knowledge\/[^/]+\/copies$/, menu: 'knowledge_hub', action: 'edit' },
+  // making a copy again from the same NESR revision (6z.96): editors ask, the route keeps approving to admins
+  { method: 'POST', re: /^\/api\/knowledge\/[^/]+\/copies\/requests$/, menu: 'knowledge_hub', action: 'edit' },
+  { method: 'POST', re: /^\/api\/knowledge\/copy-requests\/[^/]+\/(approve|refuse)$/, menu: 'knowledge_hub', action: 'view' },
   { method: 'PUT', re: /^\/api\/knowledge\/settings\/copies$/, menu: 'knowledge_hub', action: 'view' },
   { method: 'POST', re: /^\/api\/knowledge\/settings\/copies\/[^/]+\/template$/, menu: 'knowledge_hub', action: 'view' },
   { method: 'POST', re: /^\/api\/knowledge\/manuals\/(folders|folders\/[^/]+\/(files|remove)|files\/[^/]+\/remove)$/, menu: 'knowledge_hub', action: 'view' },

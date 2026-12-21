@@ -11,7 +11,7 @@ import { costMicroUsd, limitCheck } from '../shared/ai';
 import { analysisPrompt, answerSchema, cleanSuggestion, extractText } from '../shared/docAnalysis';
 import { cleanDigest, digestPrompt, digestSchema, type Digest } from '../shared/docDigest';
 import { ADD_TYPES, type AddType } from '../shared/knowledge';
-import { COPY_COMPANIES, DEFAULT_COPY_SETTINGS, checkCopySettings, copyKind, copyNumber, copySettingsOf, copyTargets, nesrNumber, slideKindOf, slideTemplate, isCopyCompany, makeCompanyCopy, makeCompanySlides, mayHaveCopies, type CopySettings, type CopyTarget } from '../shared/companyCopy';
+import { COPY_COMPANIES, DEFAULT_COPY_SETTINGS, checkCopySettings, remakeNeeded, type CopyRequest, copyKind, copyNumber, copySettingsOf, copyTargets, nesrNumber, slideKindOf, slideTemplate, isCopyCompany, makeCompanyCopy, makeCompanySlides, mayHaveCopies, type CopySettings, type CopyTarget } from '../shared/companyCopy';
 
 const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -155,7 +155,9 @@ knowledge.get('/', async (c) => {
       return { ...d, file: l?.file ?? null, source: showSource ? l!.source : null, support: supportOf.get(d.id) ?? [], open: o ? { id: o.id, revision: o.revision, status: o.status, reviewer: o.reviewer, approver: o.approver, sent_back_reason: o.sent_back_reason } : null };
     }),
     canEdit: p.editor || p.admin, isAdmin: p.admin, me: p, places, clients: clients.results.map((r) => r.client), numbering,
-    people: people?.results ?? [], queueCount: queue?.n ?? 0,
+    people: people?.results ?? [],
+    // with, for admins, the requests to make a copy again (6z.96)
+    queueCount: (queue?.n ?? 0) + (p.admin ? (await copyRequests(c.env)).filter((r) => r.status === 'pending').length : 0),
     // the newest change in the Knowledge Hub, for its header (6z.35); downloads are not changes
     lastEdit: await c.env.DB.prepare(`SELECT a.occurred_at AS at, coalesce(u.full_name, a.username) AS by FROM audit_log a LEFT JOIN user_roles u ON u.username = a.username
       WHERE a.entity_type IN ('knowledge_docs', 'knowledge_settings', 'knowledge_manual_files') AND a.action <> 'download' ORDER BY a.occurred_at DESC LIMIT 1`).first<{ at: string; by: string }>(),
@@ -321,11 +323,32 @@ const printedDate = (iso: string | null | undefined) => {
  * an admin saves it as PDF, uploads it and sends it for review. A copy already in review or approval is left alone.
  */
 knowledge.post('/:id/copies', async (c) => {
+  // JSON { companies, remakeReason }, or (6z.23) the NESR Word file itself as the body with ?companies=…, for when the
+  // stored editable version is not a .docx (an older .doc, for example): used only to make the copies, the NESR record is untouched
+  const given = /octet-stream/.test(c.req.header('content-type') ?? '');
+  const b = given ? { companies: (c.req.query('companies') ?? '').split(',').filter(Boolean), remakeReason: c.req.query('remakeReason') ?? '' }
+    : await c.req.json().catch(() => ({})) as { companies?: unknown; remakeReason?: unknown };
+  const file = given ? { name: decodeURIComponent(c.req.header('x-file-name') ?? ''), bytes: new Uint8Array(await c.req.arrayBuffer()) } : null;
+  const user = c.get('user');
+  const p = await controller(c.env, user);
+  // a copy made again from the same NESR revision needs an admin (6z.96): an admin's own reason, or an approved request
+  const reason = typeof b.remakeReason === 'string' ? b.remakeReason.trim().slice(0, 500) : '';
+  return makeCopies(c, c.req.param('id'), b.companies, file, p.admin && reason ? { reason, approvedBy: user.username, requestedBy: user.username } : null);
+});
+
+/** An admin's approval to make a copy again from the NESR revision it was already made from (6z.96). */
+interface Remake { reason: string; approvedBy: string; requestedBy: string }
+
+/** The NESR revision copies are made from: the newest revision that is not discarded. */
+const copySourceRevision = (env: Env, docId: string) => env.DB.prepare(`SELECT revision, revision_date, expires_on FROM knowledge_revisions WHERE doc_id = ? AND status IN ('draft','review','approval','approved') ORDER BY revision DESC LIMIT 1`)
+  .bind(docId).first<{ revision: number; revision_date: string | null; expires_on: string | null }>();
+
+async function makeCopies(c: C, id: string, wanted: unknown, file: { name: string; bytes: Uint8Array } | null, remake: Remake | null) {
   const user = c.get('user');
   const p = await controller(c.env, user);
   if (!p.admin && !p.editor) return c.json({ error: 'Your role cannot make company copies' }, 403);
   if (!c.env.FILES) return c.json({ error: 'File storage isn’t set up on the server yet (R2 bucket slkops-files).' }, 503);
-  const d = await find(c.env, c.req.param('id'));
+  const d = await find(c.env, id);
   if (!d || d.retired_at) return c.json({ error: 'Document not found' }, 404);
   if (!mayHaveCopies(d)) return c.json({ error: 'Only global NESR SOPs and SWIs, and lessons, get company copies' }, 400);
   // a NESR document gets SAPESCO and Gulf Energy copies; a SAPESCO or Gulf Energy lesson gets a NESR version (6z.28)
@@ -334,22 +357,18 @@ knowledge.post('/:id/copies', async (c) => {
   // lessons are copied as slides (6z.27), SOPs and SWIs as Word files
   const slides = copyKind(d) === 'slides';
   const ext = slides ? 'pptx' : 'docx', fileType = slides ? PPTX : DOCX, what = slides ? 'PowerPoint file (.pptx)' : 'Word file (.docx)';
-  // JSON { companies }, or (6z.23) the NESR Word file itself as the body with ?companies=…, for when the stored
-  // editable version is not a .docx (an older .doc, for example): used only to make the copies, the NESR record is untouched
-  const given = /octet-stream/.test(c.req.header('content-type') ?? '');
-  const b = given ? { companies: (c.req.query('companies') ?? '').split(',').filter(Boolean) } : await c.req.json().catch(() => ({})) as { companies?: unknown };
-  const companies = (Array.isArray(b.companies) && b.companies.length ? b.companies : targets).filter((x): x is CopyTarget => (targets as unknown[]).includes(x));
+  const given = !!file;
+  const companies = (Array.isArray(wanted) && wanted.length ? wanted : targets).filter((x): x is CopyTarget => (targets as unknown[]).includes(x));
   if (!companies.length) return c.json({ error: fromCo ? 'Pick NESR' : 'Pick SAPESCO, Gulf Energy or both' }, 400);
   let srcBytes: Uint8Array;
   let src: { file_name: string; revision: number; revision_date: string | null; expires_on: string | null };
   if (given) {
-    const name = decodeURIComponent(c.req.header('x-file-name') ?? '');
+    const name = file!.name;
     if (!new RegExp(`\\.${ext}$`, 'i').test(name)) return c.json({ error: slides ? 'Pick the slides saved as .pptx' : 'Pick the Word file saved as .docx' }, 400);
-    srcBytes = new Uint8Array(await c.req.arrayBuffer());
+    srcBytes = file!.bytes;
     const ok = checkUpload(name, srcBytes.length);
     if ('error' in ok) return c.json({ error: ok.error }, 400);
-    const rev = await c.env.DB.prepare(`SELECT revision, revision_date, expires_on FROM knowledge_revisions WHERE doc_id = ? AND status IN ('draft','review','approval','approved') ORDER BY revision DESC LIMIT 1`)
-      .bind(d.id).first<{ revision: number; revision_date: string | null; expires_on: string | null }>();
+    const rev = await copySourceRevision(c.env, d.id);
     src = { file_name: ok.name, revision: rev?.revision ?? d.revision, revision_date: rev?.revision_date ?? null, expires_on: rev?.expires_on ?? null };
   } else {
     // the NESR file: the newest revision's editable version (for a lesson, its document file when that is the .pptx)
@@ -372,7 +391,8 @@ knowledge.post('/:id/copies', async (c) => {
   const [settings, periods] = await Promise.all([copySettings(c.env), setting<Periods>(c.env, 'periods', DEFAULT_PERIODS)]);
   const pad = (n: number) => String(n).padStart(2, '0');
   const made: { company: CopyTarget; id: string; doc_no: string | null; revision: number; changes: { label: string; n: number }[]; leftovers: string[]; problems: string[] }[] = [];
-  const skipped: { company: CopyTarget; reason: string }[] = [];
+  // `request`: the copy was already made from this NESR revision, and an admin can be asked to approve making it again
+  const skipped: { company: CopyTarget; reason: string; request?: boolean }[] = [];
 
   for (const co of companies) {
     // for a NESR version, the rules come from the lesson's own company, read the other way round
@@ -384,22 +404,25 @@ knowledge.post('/:id/copies', async (c) => {
     const tplObj = await c.env.FILES.get(tpl.key);
     if (!tplObj) { skipped.push({ company: co, reason: `The ${co} template is missing from storage: upload it again in Settings` }); continue; }
     const copyNo = toNesr ? nesrNumber(d.doc_no, t.prefix) : copyNumber(d.doc_no, t.prefix);
-    const existing = await c.env.DB.prepare('SELECT id, revision, published_at FROM knowledge_docs WHERE copy_of = ? AND company = ? AND retired_at IS NULL')
-      .bind(d.id, co).first<{ id: string; revision: number; published_at: string | null }>();
+    const existing = await c.env.DB.prepare('SELECT id, revision, published_at, copy_of_revision FROM knowledge_docs WHERE copy_of = ? AND company = ? AND retired_at IS NULL')
+      .bind(d.id, co).first<{ id: string; revision: number; published_at: string | null; copy_of_revision: number | null }>();
     const open = existing ? await openRev(c.env, existing.id) : null;
     if (open && open.status !== 'draft') { skipped.push({ company: co, reason: `The ${co} copy is ${REV_STATUS[open.status].toLowerCase()}: finish or send it back first` }); continue; }
-    if (existing && !open && existing.published_at && src.revision <= existing.revision) { skipped.push({ company: co, reason: `The ${co} copy is already at Rev ${existing.revision}` }); continue; }
+    // made already from this NESR revision: again only with an admin's approval (6z.96)
+    const again = !!existing && remakeNeeded(existing, src.revision);
+    if (again && !remake) { skipped.push({ company: co, reason: `The ${co} copy was already made from Rev ${src.revision}. An admin has to approve making it again.`, request: true }); continue; }
+    // a draft is remade in place; a published copy gets a new draft revision, which goes for review and approval again
+    const rev = open?.revision ?? (existing ? Math.max(src.revision, existing.revision + 1) : src.revision);
 
     let out;
     try {
       const tb = new Uint8Array(await tplObj.arrayBuffer());
       out = slides
         ? await makeCompanySlides(srcBytes, tb, { t, nesrColours: settings.nesrColours, toNesr })
-        : await makeCompanyCopy(srcBytes, tb, { t, nesrColours: settings.nesrColours, copyNo, revision: pad(src.revision), date: printedDate(src.revision_date) });
+        : await makeCompanyCopy(srcBytes, tb, { t, nesrColours: settings.nesrColours, copyNo, revision: pad(rev), date: printedDate(src.revision_date), ownRevision: rev !== src.revision });
     } catch (e) { skipped.push({ company: co, reason: (e as Error).message }); continue; }
 
     const docId = existing?.id ?? crypto.randomUUID();
-    const rev = open?.revision ?? src.revision;
     const revDate = src.revision_date ?? riyadhToday();
     const expires = src.expires_on && src.expires_on > revDate ? src.expires_on : addMonths(revDate, periods.expiryMonths);
     const stmts: D1PreparedStatement[] = [];
@@ -411,7 +434,7 @@ knowledge.post('/:id/copies', async (c) => {
     } else stmts.push(c.env.DB.prepare('UPDATE knowledge_docs SET copy_of_revision = ?, title = ? WHERE id = ?').bind(src.revision, d.title, docId));
     if (!open) {
       stmts.push(c.env.DB.prepare(`INSERT INTO knowledge_revisions (id, doc_id, revision, status, change_note, author, revision_date, expires_on, created_by) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?)`)
-        .bind(crypto.randomUUID(), docId, rev, `${co} copy of ${d.doc_no ?? d.title} Rev ${src.revision}`, d.author ?? null, revDate, expires, user.username));
+        .bind(crypto.randomUUID(), docId, rev, `${co} copy of ${d.doc_no ?? d.title} Rev ${src.revision}${again ? ` made again: ${remake!.reason}` : ''}`, d.author ?? null, revDate, expires, user.username));
     }
     const fileId = crypto.randomUUID();
     const name = `${copyNo ?? co} ${d.title} Rev ${pad(rev)}.${ext}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').slice(0, 180);
@@ -422,7 +445,7 @@ knowledge.post('/:id/copies', async (c) => {
       c.env.DB.prepare(`UPDATE knowledge_files SET superseded_at = ? WHERE doc_id = ? AND kind = 'source' AND revision = ? AND superseded_at IS NULL`).bind(now(), docId, rev),
       c.env.DB.prepare('INSERT INTO knowledge_files (id, doc_id, kind, revision, file_name, content_type, size_bytes, sha256, r2_key, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .bind(fileId, docId, 'source', rev, name, fileType, bytes.length, sha, key, user.username),
-      audit(c.env, user, existing ? 'revise' : 'create', docId, `${co} ${slides ? 'slides' : 'Word'} copy ${copyNo ?? d.title} Rev ${rev} made from ${d.doc_no ?? d.title} Rev ${src.revision}: ${out.changes.map((x) => `${x.label} ×${x.n}`).join(', ')}${out.leftovers.length ? `. Still says NESR in ${out.leftovers.length} places` : ''}${out.problems.length ? `. Check: ${out.problems.join('; ')}` : ''}`),
+      audit(c.env, user, existing ? 'revise' : 'create', docId, `${co} ${slides ? 'slides' : 'Word'} copy ${copyNo ?? d.title} Rev ${rev} made ${again ? `again (approved by ${remake!.approvedBy}${remake!.requestedBy !== remake!.approvedBy ? `, asked by ${remake!.requestedBy}` : ''}: ${remake!.reason}) ` : ''}from ${d.doc_no ?? d.title} Rev ${src.revision}: ${out.changes.map((x) => `${x.label} ×${x.n}`).join(', ')}${out.leftovers.length ? `. Still says NESR in ${out.leftovers.length} places` : ''}${out.problems.length ? `. Check: ${out.problems.join('; ')}` : ''}`),
     );
     try {
       await c.env.FILES.put(key, bytes, { httpMetadata: { contentType: fileType }, customMetadata: { name, by: user.username, sha256: sha, doc: docId, revision: String(rev), from: d.id } });
@@ -435,6 +458,75 @@ knowledge.post('/:id/copies', async (c) => {
     made.push({ company: co, id: docId, doc_no: copyNo, revision: rev, changes: out.changes, leftovers: out.leftovers, problems: out.problems });
   }
   return c.json({ made, skipped }, made.length ? 201 : 200);
+}
+
+// ---- asking an admin to make a copy again from the same NESR revision (6z.96) ---------------------------------------
+
+const REQUESTS = 'copy_requests';
+// kept as { list } in the settings table: settings are read as objects with defaults
+const copyRequests = async (env: Env) => ((await setting<{ list: CopyRequest[] }>(env, REQUESTS, { list: [] })).list ?? []).filter((r) => r && r.id);
+
+/** An editor asks for a copy to be made again from the revision it was made from, with a reason. */
+knowledge.post('/:id/copies/requests', async (c) => {
+  const user = c.get('user');
+  const p = await controller(c.env, user);
+  if (!p.admin && !p.editor) return c.json({ error: 'Your role cannot make company copies' }, 403);
+  const d = await find(c.env, c.req.param('id'));
+  if (!d || d.retired_at || !mayHaveCopies(d)) return c.json({ error: 'Document not found' }, 404);
+  const b = await c.req.json().catch(() => ({})) as { companies?: unknown; reason?: unknown };
+  const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 500) : '';
+  if (reason.length < 5) return c.json({ error: 'Say why the copy has to be made again' }, 400);
+  const targets = copyTargets(d);
+  const companies = (Array.isArray(b.companies) ? b.companies : []).filter((x): x is CopyTarget => (targets as unknown[]).includes(x));
+  if (!companies.length) return c.json({ error: 'Pick the copy to make again' }, 400);
+  const srcRev = (await copySourceRevision(c.env, d.id))?.revision ?? d.revision;
+  const list = await copyRequests(c.env);
+  const added: CopyRequest[] = [];
+  for (const co of companies) {
+    const existing = await c.env.DB.prepare('SELECT revision, copy_of_revision FROM knowledge_docs WHERE copy_of = ? AND company = ? AND retired_at IS NULL')
+      .bind(d.id, co).first<{ revision: number; copy_of_revision: number | null }>();
+    if (!existing || !remakeNeeded(existing, srcRev)) return c.json({ error: `The ${co} copy can be made without asking` }, 400);
+    if (list.some((r) => r.status === 'pending' && r.doc_id === d.id && r.company === co)) return c.json({ error: `An admin has already been asked to make the ${co} copy again` }, 409);
+    added.push({ id: crypto.randomUUID(), doc_id: d.id, doc_no: d.doc_no ?? null, title: d.title, company: co, revision: srcRev, reason, by: user.username, by_name: user.fullName, at: now(), status: 'pending' });
+  }
+  const next = [...added, ...list].slice(0, 200);
+  await c.env.DB.batch([putSetting(c.env, user, REQUESTS, { list: next }),
+    ...added.map((r) => audit(c.env, user, 'request', d.id, `Asked an admin to make the ${r.company} copy of ${d.doc_no ?? d.title} again from Rev ${r.revision}: ${reason}`))]);
+  return c.json({ requests: added }, 201);
+});
+
+/** Copy requests: an admin sees all that wait and the latest decided; others see their own. */
+knowledge.get('/copy-requests', async (c) => {
+  const user = c.get('user');
+  const p = await controller(c.env, user);
+  if (!isStaff(p)) return c.json({ error: 'Requests are for editors, reviewers and approvers' }, 403);
+  const mine = (r: CopyRequest) => r.by.toLowerCase() === user.username.toLowerCase();
+  const list = (await copyRequests(c.env)).filter((r) => p.admin || mine(r));
+  return c.json({ requests: [...list.filter((r) => r.status === 'pending'), ...list.filter((r) => r.status !== 'pending').slice(0, 20)], mayDecide: p.admin });
+});
+
+/** An admin approves (the copy is made again at once) or refuses a request. */
+knowledge.post('/copy-requests/:rid/:step{approve|refuse}', async (c) => {
+  const user = c.get('user');
+  const p = await controller(c.env, user);
+  if (!p.admin) return c.json({ error: 'Only an admin approves making a copy again' }, 403);
+  const list = await copyRequests(c.env);
+  const r = list.find((x) => x.id === c.req.param('rid'));
+  if (!r) return c.json({ error: 'Request not found' }, 404);
+  if (r.status !== 'pending') return c.json({ error: `This request was already ${r.status}` }, 409);
+  const b = await c.req.json().catch(() => ({})) as { note?: unknown };
+  const note = typeof b.note === 'string' ? b.note.trim().slice(0, 500) : '';
+  const decide = async (status: 'approved' | 'refused') => {
+    const fresh = await copyRequests(c.env);
+    await c.env.DB.batch([putSetting(c.env, user, REQUESTS, { list: fresh.map((x) => (x.id === r.id ? { ...x, status, decided_by: user.username, decided_at: now(), ...(note ? { note } : {}) } : x)) }),
+      audit(c.env, user, status === 'approved' ? 'approve' : 'refuse', r.doc_id, `${status === 'approved' ? 'Approved' : 'Refused'} making the ${r.company} copy of ${r.doc_no ?? r.title} again (asked by ${r.by_name || r.by}: ${r.reason})${note ? `. ${note}` : ''}`)]);
+  };
+  if (c.req.param('step') === 'refuse') { await decide('refused'); return c.json({ ok: true }); }
+  const res = await makeCopies(c, r.doc_id, [r.company], null, { reason: r.reason, approvedBy: user.username, requestedBy: r.by });
+  const out = await res.clone().json() as { made?: { company: string }[]; skipped?: { reason: string }[]; error?: string };
+  if (!out.made?.some((m) => m.company === r.company)) return c.json({ error: out.error ?? out.skipped?.[0]?.reason ?? 'The copy could not be made', needsWord: !!(out as { needsWord?: boolean }).needsWord }, res.status === 201 || res.status === 200 ? 400 : res.status as 400);
+  await decide('approved');
+  return res;
 });
 
 /**
