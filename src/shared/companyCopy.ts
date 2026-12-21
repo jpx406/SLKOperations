@@ -331,8 +331,6 @@ export async function makeCompanyCopy(source: Uint8Array, template: Uint8Array, 
   const text = (k: string) => td.decode(files.get(k)!);
   const parts = headerParts(files), tparts = headerParts(tfiles);
   const before = new Map([...files].filter(([k]) => /^word\/(document\.xml|_rels\/document\.xml\.rels|styles\.xml)$/.test(k)));
-  // the NESR logo: the pictures in the NESR header and footer, read before those are replaced
-  const nesrPics = [...parts.values()].flat().flatMap((part) => pictureParts(files, part)).map((k) => files.get(k)!).filter((b) => b?.length);
 
   // what the NESR header and footer print, before they are replaced
   const srcPrinted = printedFields([...parts.values()].flat().filter((p) => files.has(p)).map(text));
@@ -392,9 +390,15 @@ export async function makeCompanyCopy(source: Uint8Array, template: Uint8Array, 
     files.set(part, te.encode(xml));
   }
 
-  // the NESR logo in flowcharts and other pictures in the body is taken out (a clear picture takes its place)
-  const logos = removeNesrLogos(files, nesrPics, t.prefix);
-  if (logos) { counts.set('NESR logo taken out of pictures', logos); media.set(`brand_${t.prefix.toLowerCase()}_blank.png`, 'blank.png'); }
+  // a picture that nearly fills the page is made smaller, and each title is kept on the page of what follows it: with the
+  // company header and footer a picture that only just fitted under its title would move on and leave the title alone
+  {
+    const fit = fitTallPictures(text('word/document.xml'));
+    if (fit.n) counts.set('Pictures made smaller to fit the page under their title', fit.n);
+    const kept = keepTitlesWithNext(fit.xml, files.get('word/styles.xml') ? text('word/styles.xml') : '');
+    if (kept.n) counts.set('Titles kept on the same page as what follows them', kept.n);
+    if (fit.n || kept.n) files.set('word/document.xml', te.encode(kept.xml));
+  }
 
   // Word refreshes the table of contents when the file opens: the company header and footer can move page numbers
   if (/<w:instrText[^>]*>[^<]*\bTOC\b/.test(text('word/document.xml')) && updateFieldsOnOpen(files)) counts.set('Table of contents: Word asks to update it when the file opens', 1);
@@ -427,55 +431,53 @@ export async function makeCompanyCopy(source: Uint8Array, template: Uint8Array, 
   };
 }
 
-// ---- after the conversion: pictures, the NESR logo, titles and the table of contents --------------------------------
+// ---- after the conversion: picture sizes, titles and the table of contents -------------------------------------------
 
-const BLANK_PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 96, 96, 96, 96, 0, 0, 0, 5, 0, 1, 122, 168, 87, 80, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);
-const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
-const isPicture = (r: RelEntry) => !r.external && /\/image$/.test(r.type);
-
-/** The picture files a part uses, as package paths. */
-function pictureParts(files: Map<string, Uint8Array>, part: string): string[] {
-  const rels = files.get(relsOf(part));
-  return rels ? relsIn(td.decode(rels)).filter(isPicture).map((r) => resolvePart(part, r.target)) : [];
-}
+/** Share of the page's text area (height between the top and bottom margins) a picture may take in a copy. */
+export const TALL_PICTURE = 0.9;
+const TWIP_PT = 1 / 20, EMU_PT = 1 / 12700;
 
 /**
- * Takes the NESR logo out of the body's pictures: a picture with the same file as one in the NESR header or footer,
- * or one whose alternative text names NESR. The picture keeps its place and size and shows nothing.
+ * Pictures in the body's flow (not floating) taller than TALL_PICTURE of their section's text area are made smaller,
+ * keeping their shape. The company header and footer are often taller than NESR's, and a picture that only just fitted
+ * under its title would move to the next page and leave the title alone on a blank page.
  */
-function removeNesrLogos(files: Map<string, Uint8Array>, nesrPics: Uint8Array[], prefix: string): number {
-  const relsPart = 'word/_rels/document.xml.rels';
-  const rels = files.get(relsPart);
-  if (!rels) return 0;
-  const doc = td.decode(files.get('word/document.xml')!);
-  // pictures whose alternative text (description, title or name) says NESR
-  const named = new Set<string>();
-  const says = (tag: string) => /\b(?:descr|title|name)="[^"]*\bNESR\b/i.test(tag);
-  for (const m of doc.matchAll(/<pic:pic\b[\s\S]*?<\/pic:pic>/g)) {
-    const nv = /<pic:cNvPr\b[^>]*>/.exec(m[0])?.[0] ?? '';
-    const id = /r:embed="([^"]+)"/.exec(m[0])?.[1];
-    if (id && says(nv)) named.add(id);
-  }
-  for (const m of doc.matchAll(/<w:drawing>[\s\S]*?<\/w:drawing>/g)) {
-    const ids = [...m[0].matchAll(/r:embed="([^"]+)"/g)].map((x) => x[1]);
-    if (ids.length === 1 && says(/<wp:docPr\b[^>]*>/.exec(m[0])?.[0] ?? '')) named.add(ids[0]);
-  }
-  for (const m of doc.matchAll(/<v:shape\b[^>]*>[\s\S]*?<\/v:shape>/g)) {
-    const id = /<v:imagedata\b[^>]*r:id="([^"]+)"/.exec(m[0])?.[1];
-    if (id && /\b(?:alt|o:title)="[^"]*\bNESR\b/i.test(m[0])) named.add(id);
-  }
-  const blank = `media/brand_${prefix.toLowerCase()}_blank.png`;
-  let n = 0;
-  const out = td.decode(rels).replace(/<Relationship\b[^>]*\/?>/g, (tag) => {
-    const [r] = relsIn(tag);
-    if (!r || !isPicture(r)) return tag;
-    const bytes = files.get(resolvePart('word/document.xml', r.target));
-    if (!named.has(r.id) && !(bytes?.length && nesrPics.some((x) => sameBytes(x, bytes)))) return tag;
-    n++;
-    return tag.replace(/\bTarget="[^"]*"/, `Target="${blank}"`);
+export function fitTallPictures(doc: string): { xml: string; n: number } {
+  // the text area height of the section each position is in: a section ends at its sectPr
+  const sections = [...doc.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)].map((m) => {
+    const h = Number(/<w:pgSz\b[^>]*w:h="(\d+)"/.exec(m[0])?.[1] ?? 15840);
+    const top = Math.abs(Number(/<w:pgMar\b[^>]*w:top="(-?\d+)"/.exec(m[0])?.[1] ?? 1440));
+    const bottom = Math.abs(Number(/<w:pgMar\b[^>]*w:bottom="(-?\d+)"/.exec(m[0])?.[1] ?? 1440));
+    return { end: m.index!, area: (h - top - bottom) * TWIP_PT };
   });
-  if (n) { files.set(relsPart, te.encode(out)); files.set(`word/${blank}`, BLANK_PNG); }
-  return n;
+  const areaAt = (i: number) => (sections.find((x) => x.end > i) ?? sections[sections.length - 1])?.area ?? (15840 - 2880) * TWIP_PT;
+  let n = 0;
+  const num = (v: number) => String(Math.round(v * 100) / 100);
+  // Word pictures: <wp:inline> with its extent and the picture's own size inside
+  let xml = doc.replace(/<wp:inline\b[\s\S]*?<\/wp:inline>/g, (chunk, at: number) => {
+    const ext = /<wp:extent cx="(\d+)" cy="(\d+)"/.exec(chunk);
+    if (!ext) return chunk;
+    const limit = areaAt(at) * TALL_PICTURE, h = Number(ext[2]) * EMU_PT;
+    if (h <= limit) return chunk;
+    const k = limit / h;
+    n++;
+    return chunk.replace(/(<(?:wp:extent|a:ext) cx=")(\d+)(" cy=")(\d+)"/g, (_m, a: string, cx: string, b: string, cy: string) => `${a}${Math.round(Number(cx) * k)}${b}${Math.round(Number(cy) * k)}"`);
+  });
+  // older pictures (VML), as the 5.6 flowchart is: width and height in the shape's style, unless it floats
+  xml = xml.replace(/<v:shape\b[^>]*\bstyle="([^"]*)"[^>]*>(?=(?:(?!<\/v:shape>)[\s\S])*?<v:imagedata\b)/g, (tag, style: string, at: number) => {
+    if (/position:\s*absolute/.test(style)) return tag;
+    const unit = (v: string, u: string) => Number(v) * (u === 'in' ? 72 : u === 'cm' ? 72 / 2.54 : u === 'mm' ? 72 / 25.4 : u === 'px' ? 0.75 : 1);
+    const w = /(?:^|;)\s*width:\s*([\d.]+)(pt|in|cm|mm|px)/.exec(style), h = /(?:^|;)\s*height:\s*([\d.]+)(pt|in|cm|mm|px)/.exec(style);
+    if (!w || !h) return tag;
+    const wPt = unit(w[1], w[2]), hPt = unit(h[1], h[2]);
+    const limit = areaAt(at) * TALL_PICTURE;
+    if (hPt <= limit) return tag;
+    const k = limit / hPt;
+    n++;
+    const next = style.replace(/((?:^|;)\s*)width:\s*[\d.]+(?:pt|in|cm|mm|px)/, `$1width:${num(wPt * k)}pt`).replace(/((?:^|;)\s*)height:\s*[\d.]+(?:pt|in|cm|mm|px)/, `$1height:${num(limit)}pt`);
+    return tag.replace(`style="${style}"`, `style="${next}"`);
+  });
+  return { xml, n };
 }
 
 /** Sets Word to update fields (the table of contents) when the file opens. False if it already does or has no settings. */
@@ -495,6 +497,36 @@ const plain = (xml: string) => unesc([...xml.matchAll(/<w:t(?=[\s>])[^>]*>([^<]*
 /** Text compared loosely: no list number in front, no page number at the end, any case and spacing. */
 const loose = (s: string) => s.replace(/^[\d.\s]+/, '').replace(/[\s.]*\d+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 57)}…` : s);
+
+/**
+ * Gives every section title "keep with next", and the empty paragraphs right after it too, so Word moves a title to the
+ * next page with its picture or text instead of leaving it alone at the bottom of a page.
+ */
+export function keepTitlesWithNext(doc: string, styles: string): { xml: string; n: number } {
+  const { heads } = outlineStyles(styles);
+  let n = 0, pending = false;
+  const keep = (para: string) => {
+    if (/<w:keepNext\b/.test(para)) return para;
+    if (/^<w:p\b[^>]*\/>$/.test(para)) return `${para.slice(0, -2)}><w:pPr><w:keepNext/></w:pPr></w:p>`;
+    const pPr = /<w:pPr>|<w:pPr\b[^>]*>/.exec(para);
+    if (!pPr) return para.replace(/^<w:p\b[^>]*>/, (open) => `${open}<w:pPr><w:keepNext/></w:pPr>`);
+    const style = /<w:pStyle\b[^>]*\/>/.exec(para.slice(pPr.index));
+    const at = style && style.index === pPr[0].length ? pPr.index + pPr[0].length + style[0].length : pPr.index + pPr[0].length;
+    return para.slice(0, at) + '<w:keepNext/>' + para.slice(at);
+  };
+  // innermost paragraphs, and empty ones written as <w:p/>
+  const xml = doc.replace(/<w:p\b[^>]*\/>|<w:p\b(?:(?!<w:p\b)[\s\S])*?<\/w:p>/g, (para) => {
+    const pPr = /<w:pPr>[\s\S]*?<\/w:pPr>/.exec(para)?.[0] ?? '';
+    const style = /<w:pStyle w:val="([^"]+)"/.exec(pPr)?.[1];
+    const title = (style && heads.has(style)) || /<w:outlineLvl w:val="[0-8]"/.test(pPr);
+    const empty = !plain(para) && !/<w:(?:drawing|pict|object)\b/.test(para);
+    if (title && plain(para)) { pending = true; n++; return keep(para); }
+    if (pending && empty) return keep(para);
+    pending = false;
+    return para;
+  });
+  return { xml, n };
+}
 
 /** Style ids that make a paragraph a title in the outline (Heading 1 …, or any style with an outline level), and the TOC line styles. */
 function outlineStyles(styles: string) {
