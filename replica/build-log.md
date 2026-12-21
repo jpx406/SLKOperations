@@ -2314,3 +2314,18 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - `tests/utilization.test.ts`: every section link has its section, and the manual's worked example has the same days as the page and the answer the code gives.
 
 **Verified:** `npm run check`; in the preview, Manual from the Utilization page, section links clicked, at 1440 px and 390 px: no console errors, no sideways scroll in the page or the manual.
+
+## 6z.95 Download stamp below the page; company copies keep each title with its picture and are checked after the conversion
+
+- **Owner's report:** on NESR-8000-SOP-02 Rev 4 the download stamp ("Controlled copy, uncontrolled when printed · Downloaded … · COPY-… · Page 2 of 23") was printed over the document's own green footer (Doc No, Revision, Page). The SAPESCO copy's 5.6 "Chasing wire out of the hole" page showed only the title where the NESR one has the flowchart. Asked: every conversion checks that no titles are lost and the table of contents is right. The owner first asked for the NESR logo to come out of flowcharts, then said to keep it for now: pictures are left as they are.
+- **Stamp** (`src/worker/stamp.ts`): each page gets a 16 pt strip added below it (media and crop box grow), and the stamp line goes there, so nothing of the page is covered. A turned page (/Rotate 90, 180, 270) gets the strip on the side that shows at the bottom, text the right way up.
+- **Why 5.6 was blank:** nothing was lost. The flowchart is 619.5 pt high in a 648 pt text area; the SAPESCO header is about 8 pt taller than NESR's, so the title and the flowchart no longer fit on one page and Word moved the flowchart to the next page, leaving the title alone. The NESR Heading 2 style has no "keep with next".
+- **Company copies** (`makeCompanyCopy`):
+  - `fitTallPictures`: a picture in the text flow (Word or older VML) taller than 90% of its section's text area is made that height, same shape.
+  - `keepTitlesWithNext`: every section title, and the empty paragraphs right after it, get "keep with next", so a title moves to the next page with what follows it.
+  - When the file has a table of contents, Word is set to update fields when it opens, since the company header and footer can move page numbers.
+  - "NESR" right before a page number in a table of contents line ("… NESR21") is now changed too.
+  - A template whose logo is linked as `/word/media/…` now gets its logo copied.
+  - `checkConversion` compares the copy with the NESR file: section titles (count, none emptied), table of contents (still there, same number of lines, each line matching a title, every link landing on a bookmark), and pictures (as many, each with its file). What it finds is shown after Make copies and written to the audit line.
+
+**Verified:** `npm run check`; stamped sample pages at 0° and 90° rendered and looked at; the owner's NESR-8000-SOP-02 Rev 4 Word file run through `makeCompanyCopy` with the SAPESCO header and footer and opened in LibreOffice: 25 pages, every 5.x title on the same page as its flowchart as in the NESR file (before: 26 pages, 5.6 alone on page 11), no problems found by the check. Not opened in Word, and the new warning banner was not checked in the browser.

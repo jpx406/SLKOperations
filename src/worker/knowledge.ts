@@ -371,7 +371,7 @@ knowledge.post('/:id/copies', async (c) => {
   }
   const [settings, periods] = await Promise.all([copySettings(c.env), setting<Periods>(c.env, 'periods', DEFAULT_PERIODS)]);
   const pad = (n: number) => String(n).padStart(2, '0');
-  const made: { company: CopyTarget; id: string; doc_no: string | null; revision: number; changes: { label: string; n: number }[]; leftovers: string[] }[] = [];
+  const made: { company: CopyTarget; id: string; doc_no: string | null; revision: number; changes: { label: string; n: number }[]; leftovers: string[]; problems: string[] }[] = [];
   const skipped: { company: CopyTarget; reason: string }[] = [];
 
   for (const co of companies) {
@@ -422,7 +422,7 @@ knowledge.post('/:id/copies', async (c) => {
       c.env.DB.prepare(`UPDATE knowledge_files SET superseded_at = ? WHERE doc_id = ? AND kind = 'source' AND revision = ? AND superseded_at IS NULL`).bind(now(), docId, rev),
       c.env.DB.prepare('INSERT INTO knowledge_files (id, doc_id, kind, revision, file_name, content_type, size_bytes, sha256, r2_key, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .bind(fileId, docId, 'source', rev, name, fileType, bytes.length, sha, key, user.username),
-      audit(c.env, user, existing ? 'revise' : 'create', docId, `${co} ${slides ? 'slides' : 'Word'} copy ${copyNo ?? d.title} Rev ${rev} made from ${d.doc_no ?? d.title} Rev ${src.revision}: ${out.changes.map((x) => `${x.label} ×${x.n}`).join(', ')}${out.leftovers.length ? `. Still says NESR in ${out.leftovers.length} places` : ''}`),
+      audit(c.env, user, existing ? 'revise' : 'create', docId, `${co} ${slides ? 'slides' : 'Word'} copy ${copyNo ?? d.title} Rev ${rev} made from ${d.doc_no ?? d.title} Rev ${src.revision}: ${out.changes.map((x) => `${x.label} ×${x.n}`).join(', ')}${out.leftovers.length ? `. Still says NESR in ${out.leftovers.length} places` : ''}${out.problems.length ? `. Check: ${out.problems.join('; ')}` : ''}`),
     );
     try {
       await c.env.FILES.put(key, bytes, { httpMetadata: { contentType: fileType }, customMetadata: { name, by: user.username, sha256: sha, doc: docId, revision: String(rev), from: d.id } });
@@ -432,7 +432,7 @@ knowledge.post('/:id/copies', async (c) => {
       skipped.push({ company: co, reason: /UNIQUE/.test(m) ? (/doc_no/.test(m) ? `Another document already has the number ${copyNo}` : `Rev ${rev} of the ${co} copy was used before`) : m });
       continue;
     }
-    made.push({ company: co, id: docId, doc_no: copyNo, revision: rev, changes: out.changes, leftovers: out.leftovers });
+    made.push({ company: co, id: docId, doc_no: copyNo, revision: rev, changes: out.changes, leftovers: out.leftovers, problems: out.problems });
   }
   return c.json({ made, skipped }, made.length ? 201 : 200);
 });
