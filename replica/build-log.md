@@ -2314,3 +2314,17 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - `tests/utilization.test.ts`: every section link has its section, and the manual's worked example has the same days as the page and the answer the code gives.
 
 **Verified:** `npm run check`; in the preview, Manual from the Utilization page, section links clicked, at 1440 px and 390 px: no console errors, no sideways scroll in the page or the manual.
+
+## 6z.95 Download stamp below the page; company copies checked after the conversion
+
+- **Owner's report:** on NESR-8000-SOP-02 Rev 4 the download stamp ("Controlled copy, uncontrolled when printed · Downloaded … · COPY-… · Page 2 of 23") was printed over the document's own green footer (Doc No, Revision, Page). The SAPESCO copy's 5.6 "Chasing wire out of the hole" page came out blank where the NESR one has the flowchart. Asked: every conversion checks that no titles are lost and the table of contents is right, and the NESR logo comes out of flowcharts and other pictures.
+- **Stamp** (`src/worker/stamp.ts`): each page gets a 16 pt strip added below it (media and crop box grow), and the stamp line goes there, so nothing of the page is covered. A turned page (/Rotate 90, 180, 270) gets the strip on the side that shows at the bottom, text the right way up.
+- **Company copies** (`makeCompanyCopy`):
+  - The NESR logo is taken out of body pictures: any picture with the same file as one in the NESR header or footer, or whose alternative text names NESR, now shows a clear picture of the same size.
+  - When the file has a table of contents, Word is set to update fields when it opens, since the company header and footer can move page numbers.
+  - "NESR" right before a page number in a table of contents line ("… NESR21") is now changed too.
+  - A template whose logo is linked as `/word/media/…` now gets its logo copied.
+  - `checkConversion` compares the copy with the NESR file: section titles (count, none emptied), table of contents (still there, same number of lines, each line matching a title, every link landing on a bookmark), and pictures (as many, each with its file). What it finds is shown after Make copies and written to the audit line.
+- **Not found yet:** the conversion keeps body pictures and their files (tested); the blank 5.6 page needs the NESR Word file and the SAPESCO copy to trace.
+
+**Verified:** `npm run check` (715 Node, 69 Worker tests); stamped sample pages at 0° and 90° rendered with pdftoppm and looked at. The new warning banner was not checked in the browser.

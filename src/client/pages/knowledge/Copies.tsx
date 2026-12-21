@@ -102,7 +102,7 @@ export function CopiesPanel({ doc, lib, onOpen, onMake }: { doc: KnowledgeDoc; l
   );
 }
 
-interface Made { company: CopyTarget; id: string; doc_no: string | null; revision: number; changes: { label: string; n: number }[]; leftovers: string[] }
+interface Made { company: CopyTarget; id: string; doc_no: string | null; revision: number; changes: { label: string; n: number }[]; leftovers: string[]; problems?: string[] }
 
 /** Asked after saving a global NESR SOP or SWI (and from its details): which company copies to make. */
 export function MakeCopiesDialog({ doc, onClose, onOpen }: { doc: KnowledgeDoc; onClose: (changed: boolean) => void; onOpen: (id: string) => void }) {
@@ -200,6 +200,7 @@ export function MakeCopiesDialog({ doc, onClose, onOpen }: { doc: KnowledgeDoc; 
               <p className="flex flex-wrap items-center gap-2 font-semibold"><Swatch company={m.company} />{m.company} <span className="font-mono text-sm font-normal">{m.doc_no}</span> <span className="text-sm font-normal text-text-muted">Rev {m.revision} draft</span></p>
               <ul className="mt-1 list-disc pl-5 text-xs text-text-muted">{m.changes.map((c) => <li key={c.label}>{c.label}{c.n > 1 ? ` (${c.n})` : ''}</li>)}</ul>
               {m.leftovers.length > 0 && <div className="mt-2"><Banner tone="warning">Check: {m.leftovers.map((x) => (/^The slide size/.test(x) ? x : `still says ${from ?? 'NESR'} “…${x}…”`)).join(' · ')}. Fix it in {K.app} before making the PDF.</Banner></div>}
+              {!!m.problems?.length && <div className="mt-2"><Banner tone="warning">The check after the conversion found: {m.problems.join(' · ')}. Compare the copy with the NESR file before making the PDF.</Banner></div>}
               <Button size="sm" className="mt-2" onClick={() => { onClose(true); onOpen(m.id); }}>Open the copy</Button>
             </div>
           ))}
