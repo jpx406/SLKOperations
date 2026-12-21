@@ -129,6 +129,11 @@ describe('company copies of global NESR SOPs (6z.21)', () => {
     expect(ruleFor('POST', '/api/knowledge/d1/copies')).toMatchObject({ menu: 'knowledge_hub', action: 'edit' });
     expect(ruleFor('PUT', '/api/knowledge/settings/copies')).toMatchObject({ menu: 'knowledge_hub' });
     expect(ruleFor('POST', '/api/knowledge/settings/copies/SAPESCO/template')).toMatchObject({ menu: 'knowledge_hub' });
+    // making a copy again (6z.96): editors ask, admins decide (checked in the route)
+    expect(ruleFor('POST', '/api/knowledge/d1/copies/requests')).toMatchObject({ menu: 'knowledge_hub', action: 'edit' });
+    expect(ruleFor('POST', '/api/knowledge/copy-requests/r1/approve')).toMatchObject({ menu: 'knowledge_hub', action: 'view' });
+    expect(ruleFor('POST', '/api/knowledge/copy-requests/r1/refuse')).toMatchObject({ menu: 'knowledge_hub', action: 'view' });
+    expect(readAllowed('/api/knowledge/copy-requests', { knowledge_hub: { view: true, edit: false, delete: false } })).toBe(true);
     expect(readAllowed('/api/knowledge/settings/copies/SAPESCO/template', { knowledge_hub: { view: true, edit: false, delete: false } })).toBe(true);
   });
 });

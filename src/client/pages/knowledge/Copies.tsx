@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Download, Plus, Trash2, Upload } from 'lucide-react';
 import { useState } from 'react';
 import {
-  APPROVER_LABEL, APPROVER_ROLES, COPY_COMPANIES, COPY_STATE, SLIDE_KIND_LABEL, copyKind, copyNumber, copyState, copyTargets, isCopyCompany, mayHaveCopies, nesrNumber, slideKindOf, slideTemplate, type CopyCompany, type CopySettings, type CopyState, type CopyTarget, type SlideKind, type TemplateFile,
+  APPROVER_LABEL, APPROVER_ROLES, COPY_COMPANIES, COPY_STATE, SLIDE_KIND_LABEL, copyKind, copyNumber, copyState, copyTargets, isCopyCompany, mayHaveCopies, nesrNumber, slideKindOf, slideTemplate, type CopyCompany, type CopyRequest, type CopySettings, type CopyState, type CopyTarget, type SlideKind, type TemplateFile,
 } from '../../../shared/companyCopy';
 import type { KnowledgeDoc } from '../../../shared/knowledge';
 import { ApiError, api, formatDate } from '../../api';
@@ -102,6 +102,7 @@ export function CopiesPanel({ doc, lib, onOpen, onMake }: { doc: KnowledgeDoc; l
   );
 }
 
+interface Skipped { company: CopyTarget; reason: string; request?: boolean }
 interface Made { company: CopyTarget; id: string; doc_no: string | null; revision: number; changes: { label: string; n: number }[]; leftovers: string[]; problems?: string[] }
 
 /** Asked after saving a global NESR SOP or SWI (and from its details): which company copies to make. */
@@ -110,7 +111,7 @@ export function MakeCopiesDialog({ doc, onClose, onOpen }: { doc: KnowledgeDoc; 
   const [pick, setPick] = useState<Record<string, boolean>>({ SAPESCO: true, 'Gulf Energy': true, NESR: true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ made: Made[]; skipped: { company: CopyTarget; reason: string }[] } | null>(null);
+  const [result, setResult] = useState<{ made: Made[]; skipped: Skipped[] } | null>(null);
   const copies = s.data?.copies;
   const kind = copyKind(doc), K = KIND[kind];
   // a NESR document's SAPESCO and Gulf Energy copies, or a SAPESCO or Gulf Energy lesson's NESR version (6z.28)
@@ -204,11 +205,108 @@ export function MakeCopiesDialog({ doc, onClose, onOpen }: { doc: KnowledgeDoc; 
               <Button size="sm" className="mt-2" onClick={() => { onClose(true); onOpen(m.id); }}>Open the copy</Button>
             </div>
           ))}
-          {result.skipped.map((x) => <Banner key={x.company} tone="warning">{x.company}: {x.reason}</Banner>)}
+          {result.skipped.map((x) => x.request
+            ? <MakeAgain key={x.company} doc={doc} company={x.company} reason={x.reason} admin={admin} onMade={(m) => setResult((r) => r && ({ made: [...r.made, ...m], skipped: r.skipped.filter((y) => y.company !== x.company) }))} />
+            : <Banner key={x.company} tone="warning">{x.company}: {x.reason}</Banner>)}
           <Button className="self-end" onClick={() => onClose(!!result.made.length)}>Done</Button>
         </div>
       )}
     </Dialog>
+  );
+}
+
+/**
+ * A copy already made from this NESR revision (6z.96): an editor asks an admin to approve making it again, with a
+ * reason; an admin gives the reason and makes it again at once.
+ */
+function MakeAgain({ doc, company, reason: why, admin, onMade }: { doc: KnowledgeDoc; company: CopyTarget; reason: string; admin: boolean; onMade: (made: Made[]) => void }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: 'danger' | 'success'; text: string } | null>(null);
+  const qc = useQueryClient();
+  const go = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      if (admin) {
+        const r = await api<{ made: Made[]; skipped: Skipped[] }>(`/knowledge/${doc.id}/copies`, { method: 'POST', json: { companies: [company], remakeReason: reason } });
+        if (r.made.length) onMade(r.made); else setMsg({ tone: 'danger', text: r.skipped[0]?.reason ?? 'The copy could not be made' });
+      } else {
+        await api(`/knowledge/${doc.id}/copies/requests`, { method: 'POST', json: { companies: [company], reason } });
+        setMsg({ tone: 'success', text: 'Sent. An admin sees it in Doc Control › Queue; the copy is made again when they approve it.' });
+        qc.invalidateQueries({ queryKey: ['knowledge-copy-requests'] });
+      }
+    } catch (e) { setMsg({ tone: 'danger', text: (e as ApiError).message }); } finally { setBusy(false); }
+  };
+  const sent = msg?.tone === 'success';
+  return (
+    <div className="rounded-md border border-warning p-3">
+      <p className="flex items-center gap-2 text-sm font-semibold"><Swatch company={company} />{company}</p>
+      <p className="mt-1 text-sm text-text-muted">{why}</p>
+      {!sent && (
+        <>
+          <div className="mt-2">
+            <Field id={`again-${company}`} label={admin ? 'Why make it again' : 'Why it has to be made again'}>
+              <textarea id={`again-${company}`} rows={2} maxLength={500} className={cx(inputClass, 'h-auto py-2')} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: the flowchart in 5.6 came out on its own page" />
+            </Field>
+          </div>
+          <Button size="sm" className="mt-2" variant="primary" loading={busy} disabled={reason.trim().length < 5} onClick={go}>{admin ? 'Make it again' : 'Ask an admin to approve'}</Button>
+        </>
+      )}
+      {msg && <div className="mt-2"><Banner tone={msg.tone}>{msg.text}</Banner></div>}
+    </div>
+  );
+}
+
+/** In Doc Control › Queue: requests to make a copy again (6z.96). Admins approve or refuse; others see their own. */
+export function CopyRequests({ onOpen }: { onOpen: (id: string) => void }) {
+  const q = useQuery({ queryKey: ['knowledge-copy-requests'], queryFn: () => api<{ requests: CopyRequest[]; mayDecide: boolean }>('/knowledge/copy-requests') });
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refusing, setRefusing] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  if (!q.data?.requests.length) return null;
+  const { requests, mayDecide } = q.data;
+  const decide = async (r: CopyRequest, step: 'approve' | 'refuse') => {
+    setBusy(r.id); setError(null);
+    try {
+      await api(`/knowledge/copy-requests/${r.id}/${step}`, { method: 'POST', json: step === 'refuse' ? { note } : {} });
+      setRefusing(null); setNote('');
+      await Promise.all(['knowledge-copy-requests', 'knowledge', 'knowledge-queue'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+    } catch (e) { setError((e as ApiError).message); } finally { setBusy(null); }
+  };
+  const pending = requests.filter((r) => r.status === 'pending');
+  return (
+    <Card className="p-0">
+      <h2 className="border-b border-border px-4 py-2.5 font-display text-base font-bold">Copies to make again <span className="font-mono text-xs font-normal text-text-muted">{pending.length}</span></h2>
+      {error && <div className="px-4 pt-3"><Banner tone="danger">{error}</Banner></div>}
+      <ul className="divide-y divide-border">
+        {requests.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+            <div className="min-w-0 flex-1 basis-60">
+              <p className="flex flex-wrap items-center gap-2"><Swatch company={r.company} /><span className="font-semibold">{r.company} copy</span> of
+                <button type="button" className="font-mono text-sm hover:underline" onClick={() => onOpen(r.doc_id)}>{r.doc_no ?? r.title}</button> <span className="text-xs text-text-muted">Rev {r.revision}</span></p>
+              <p className="text-xs text-text-muted">“{r.reason}” · asked by {r.by_name || r.by} on {formatDate(r.at.slice(0, 10))}</p>
+              {r.status !== 'pending' && <p className="text-xs text-text-subtle">{r.status === 'approved' ? 'Approved, copy made again' : 'Refused'} by {r.decided_by}{r.note ? `: ${r.note}` : ''}</p>}
+            </div>
+            {r.status === 'pending' && mayDecide ? (
+              refusing === r.id ? (
+                <div className="flex w-full flex-wrap items-end gap-2">
+                  <div className="min-w-0 flex-1"><Field id={`refuse-${r.id}`} label="Why not (optional)"><input id={`refuse-${r.id}`} className={inputClass} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field></div>
+                  <Button size="sm" variant="ghost" onClick={() => setRefusing(null)}>Cancel</Button>
+                  <Button size="sm" variant="danger" loading={busy === r.id} onClick={() => decide(r, 'refuse')}>Refuse</Button>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => { setRefusing(r.id); setNote(''); }}>Refuse</Button>
+                  <Button size="sm" variant="primary" loading={busy === r.id} disabled={!!busy} onClick={() => decide(r, 'approve')}>Approve and make it</Button>
+                </div>
+              )
+            ) : <span className={cx('label-caps inline-flex items-center rounded-xs border px-1.5', r.status === 'pending' ? 'border-warning text-warning' : r.status === 'approved' ? 'border-success text-success' : 'border-border text-text-muted')}>{r.status === 'pending' ? 'Waiting for an admin' : r.status}</span>}
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

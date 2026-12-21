@@ -319,7 +319,7 @@ export interface CopyResult { bytes: Uint8Array; changes: { label: string; n: nu
  * Makes the company Word file. `source` is the NESR .docx, `template` one of the company's own SOPs in .docx.
  * `copyNo` is the copy's number; `revision` and `date` are used in the footer only when the NESR footer has none.
  */
-export async function makeCompanyCopy(source: Uint8Array, template: Uint8Array, opts: { t: CompanyTemplate; nesrColours: string[]; copyNo: string | null; revision?: string; date?: string }): Promise<CopyResult> {
+export async function makeCompanyCopy(source: Uint8Array, template: Uint8Array, opts: { t: CompanyTemplate; nesrColours: string[]; copyNo: string | null; revision?: string; date?: string; ownRevision?: boolean }): Promise<CopyResult> {
   let files: Map<string, Uint8Array>, tfiles: Map<string, Uint8Array>;
   try { files = await unzip(source, true); } catch { throw new Error('The editable file is not a Word file (.docx)'); }
   try { tfiles = await unzip(template, true); } catch { throw new Error('The company template is not a Word file (.docx)'); }
@@ -334,7 +334,8 @@ export async function makeCompanyCopy(source: Uint8Array, template: Uint8Array, 
 
   // what the NESR header and footer print, before they are replaced
   const srcPrinted = printedFields([...parts.values()].flat().filter((p) => files.has(p)).map(text));
-  const fields = { docNo: opts.copyNo ?? undefined, revision: srcPrinted.revision ?? opts.revision, date: srcPrinted.date ?? opts.date };
+  // a copy made again after it was published has a revision of its own (6z.96), printed in place of the NESR one
+  const fields = { docNo: opts.copyNo ?? undefined, revision: opts.ownRevision ? opts.revision : srcPrinted.revision ?? opts.revision, date: srcPrinted.date ?? opts.date };
   const firstLine = (xml: string) => paragraphs(xml).map(joined).find((s) => s.trim())?.trim();
   const srcTitle = parts.get('header:default')?.[0] && files.has(parts.get('header:default')![0]) ? firstLine(text(parts.get('header:default')![0])) : undefined;
 
@@ -606,6 +607,19 @@ export function checkConversion(before: Map<string, Uint8Array>, files: Map<stri
 }
 
 // ---- where a copy stands -----------------------------------------------------------------------------------------
+
+/**
+ * A copy already made from this NESR revision (or a later one) is made again only with an admin's approval (6z.96):
+ * an admin's own reason, or an editor's request that an admin approves.
+ */
+export const remakeNeeded = (copy: { revision: number; copy_of_revision?: number | null }, sourceRevision: number) =>
+  (copy.copy_of_revision ?? copy.revision) >= sourceRevision;
+
+/** An editor's request for an admin to approve making a copy again from the same NESR revision (6z.96). */
+export interface CopyRequest {
+  id: string; doc_id: string; doc_no: string | null; title: string; company: CopyTarget; revision: number; reason: string;
+  by: string; by_name: string; at: string; status: 'pending' | 'approved' | 'refused'; decided_by?: string; decided_at?: string; note?: string;
+}
 
 export type CopyState = 'draft' | 'review' | 'approval' | 'behind' | 'current';
 export const COPY_STATE: Record<CopyState, string> = {
