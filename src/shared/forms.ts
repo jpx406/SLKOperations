@@ -201,39 +201,68 @@ export function checklistProgress(t: Pick<Template, 'questions'>, answers: Recor
   return { answered: t.questions.filter((q) => answers[q.id]).length, total: t.questions.length, missing };
 }
 
-/** The JSON shape the AI assistant must return (also used to check it). */
+/** The JSON shape the AI assistant returns. Every key is required (structured outputs); "", [] and 0 mean "nothing here". */
 export const TEMPLATE_SCHEMA = {
-  type: 'object',
+  type: 'object', additionalProperties: false,
+  required: ['name', 'kind', 'stage', 'code', 'revision', 'sections', 'questions', 'approval_levels', 'notes', 'summary'],
   properties: {
     name: { type: 'string', description: 'Short name of the form, e.g. "Rig-up checklist"' },
     kind: { type: 'string', enum: ['jra', 'checklist', 'package'], description: 'jra for a job risk assessment with risk points and approval levels, package for the list of documents a job package must hold, otherwise checklist' },
     stage: { type: 'string', enum: [...STAGES], description: 'The job stage where the form is filled: design, preparation, execution or closure' },
-    code: { type: 'string', description: 'Form code from the document, if any (e.g. QHSE-F-012)' },
-    revision: { type: 'string', description: 'Revision from the document, if any' },
-    sections: { type: 'object', additionalProperties: { type: 'string' }, description: 'Section letter (A, B, C ...) to section title' },
+    code: { type: 'string', description: 'Form code from the document (e.g. QHSE-F-012), else ""' },
+    revision: { type: 'string', description: 'Revision from the document, else ""' },
+    sections: {
+      type: 'array', description: 'The sections in order',
+      items: { type: 'object', additionalProperties: false, required: ['key', 'title'], properties: { key: { type: 'string', description: 'Section letter: A, B, C ...' }, title: { type: 'string' } } },
+    },
     questions: {
       type: 'array',
       items: {
-        type: 'object',
+        type: 'object', additionalProperties: false,
+        required: ['id', 'section', 'text', 'required', 'options', 'risk_if', 'points', 'guidance', 'applies_if'],
         properties: {
+          id: { type: 'string', description: 'The id the question has in the draft, unchanged; "" for a new question' },
           section: { type: 'string', description: 'Section letter' },
           text: { type: 'string', description: 'The question, phrased to be answered Yes / No / N/A' },
           required: { type: 'boolean' },
-          options: { type: 'array', items: { type: 'string', enum: ['yes', 'no', 'na'] }, description: 'Only when N/A is not allowed: ["yes","no"]' },
-          risk_if: { type: 'string', enum: ['yes', 'no'], description: 'JRA only: the answer that adds risk' },
-          points: { type: 'integer', description: 'JRA only: risk points for the risky answer' },
-          guidance: { type: 'string', description: 'Optional hint shown under the question' },
-          applies_if: { type: 'string', enum: ['always', 'service_order', 'failure', 'explosive', 'third_party', 'jra'], description: 'Package only: the document is needed only when the job has this' },
+          options: { type: 'array', items: { type: 'string', enum: ['yes', 'no', 'na'] }, description: '["yes","no"] when N/A is not allowed, else []' },
+          risk_if: { type: 'string', enum: ['yes', 'no'], description: 'JRA: the answer that adds risk. "no" for other forms' },
+          points: { type: 'integer', description: 'JRA: risk points for the risky answer. 0 for other forms' },
+          guidance: { type: 'string', description: 'A hint shown under the question, else ""' },
+          applies_if: { type: 'string', enum: Object.keys(APPLIES_IF), description: 'Package: the document is needed only when the job has this. "always" for other forms' },
         },
-        required: ['section', 'text', 'required'],
       },
     },
     approval_levels: {
-      type: 'array', description: 'JRA only: from which total score each role approves (first one at 0)',
-      items: { type: 'object', properties: { min: { type: 'integer' }, label: { type: 'string' } }, required: ['min', 'label'] },
+      type: 'array', description: 'JRA: from which total score each role approves (first one at 0). [] for other forms',
+      items: { type: 'object', additionalProperties: false, required: ['min', 'label'], properties: { min: { type: 'integer' }, label: { type: 'string' } } },
     },
-    notes: { type: 'array', items: { type: 'string' }, description: 'Notes printed with the form, if the document has any' },
+    notes: { type: 'array', items: { type: 'string' }, description: 'Notes printed with the form, [] if the document has none' },
     summary: { type: 'string', description: 'One or two sentences to the admin: what you built and anything they should check' },
   },
-  required: ['name', 'kind', 'stage', 'sections', 'questions', 'summary'],
-} as const;
+};
+
+/**
+ * The assistant's answer as cleanTemplate reads it. What the assistant can't write comes back from the draft it was
+ * given: the points per answer (unless it changed the question's points), what an answer triggers, the points per
+ * exemption, the printed title and the source file.
+ */
+export function templateFromAi(raw: unknown, draft?: unknown): Record<string, unknown> {
+  type Obj = Record<string, unknown>;
+  const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
+  const list = (v: unknown): Obj[] => (Array.isArray(v) ? v.map(obj) : []);
+  const r = obj(raw), d = obj(draft);
+  const before = new Map(list(d.questions).filter((q) => q.id).map((q) => [q.id, q]));
+  return {
+    ...r,
+    code: r.code || d.code, revision: r.revision || d.revision, title: r.name === d.name ? d.title : undefined,
+    exemption_points: d.exemption_points, source_file: d.source_file,
+    sections: Object.fromEntries(list(r.sections).map((x) => [String(x.key ?? ''), x.title])),
+    questions: list(r.questions).map((q) => {
+      const was = before.get(q.id);
+      if (!was) return q;
+      const samePoints = Number(q.points) === (Number(was.points) || 0) && q.risk_if === (was.risk_if === 'yes' ? 'yes' : 'no');
+      return { ...q, requirement: was.requirement, approver: was.approver, scores: samePoints ? was.scores : undefined };
+    }),
+  };
+}

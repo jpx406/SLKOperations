@@ -7,8 +7,8 @@ import {
   editableProblem, submitProblems, type Controller, type FlowAction, type Numbering, type Periods, type RevStatus, type Revision,
 } from '../shared/knowledgeControl';
 import type Anthropic from '@anthropic-ai/sdk';
-import { costMicroUsd, limitCheck } from '../shared/ai';
-import { analysisPrompt, answerSchema, cleanSuggestion, extractText } from '../shared/docAnalysis';
+import { limitCheck } from '../shared/ai';
+import { TEXT_CUT, analysisPrompt, answerSchema, cleanSuggestion, extractText } from '../shared/docAnalysis';
 import { cleanDigest, digestPrompt, digestSchema, type Digest } from '../shared/docDigest';
 import { ADD_TYPES, type AddType } from '../shared/knowledge';
 import { COPY_COMPANIES, DEFAULT_COPY_SETTINGS, checkCopySettings, remakeNeeded, type CopyRequest, copyKind, copyNumber, copySettingsOf, copyTargets, nesrNumber, slideKindOf, slideTemplate, isCopyCompany, makeCompanyCopy, makeCompanySlides, mayHaveCopies, type CopySettings, type CopyTarget } from '../shared/companyCopy';
@@ -16,9 +16,9 @@ import { COPY_COMPANIES, DEFAULT_COPY_SETTINGS, checkCopySettings, remakeNeeded,
 const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 import { unzip } from '../shared/xlsxRead';
-import { client, fallbackFor, loadSettings, serviceError, spend } from './ai';
+import { askJson, loadSettings, spend } from './ai';
 import type { AppBindings, AuthedUser, Env } from './env';
-import { aiUsageRow, knowledgeSetting, logRow, sendEmail } from './lib';
+import { knowledgeSetting, logRow, sendEmail } from './lib';
 import { copyId, stampPdf, stampText } from './stamp';
 
 // Knowledge Hub with document control (S21, 6z.13, 6z.14), after the NESR Document Control app.
@@ -57,7 +57,7 @@ async function contentPart(name: string, type: string, bytes: Uint8Array): Promi
     return { part: { type: 'image', source: { type: 'base64', media_type: type as 'image/png', data: b64() } }, source: name };
   }
   const text = await extractText(name, bytes);
-  return { part: { type: 'text', text: text ? `<document name="${name}">\n${text}\n</document>` : `Only the file name is available ("${name}"); the file's contents couldn't be read. Use what the name shows and leave the rest "".` }, source: name };
+  return { part: { type: 'text', text: text ? `<document name="${name}">\n${text}\n</document>` : `Only the file name is available ("${name}"); the file's contents couldn't be read. Use what the name shows and leave the rest "".` }, source: text?.endsWith(TEXT_CUT) ? `${name} (its first part only: the file is too long)` : name };
 }
 
 /** Numbering with every section's prefix (settings saved before SWI and Forms existed keep their defaults). */
@@ -557,29 +557,12 @@ knowledge.post('/analyse', async (c) => {
   if ('error' in read) return c.json({ error: `${read.error} Fill in the fields by hand.` }, 400);
   const part = read.part;
   const prompt = analysisPrompt({ fileName: ok.name, places, clients: clients.results.map((r) => r.client), categories: cats.results.map((r) => r.category), today: riyadhToday(), sectionHint: section });
-  let micro = 0, inTok = 0, outTok = 0;
-  try {
-    const res = await client(c.env).beta.messages.create({
-      model: s.model, max_tokens: 4000,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: answerSchema(places) } },
-      messages: [{ role: 'user', content: [part, { type: 'text', text: prompt }] }],
-      ...fallbackFor(s.model),
-    });
-    micro = costMicroUsd(res.usage, s.model);
-    inTok = res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-    outTok = res.usage.output_tokens;
-    if (res.stop_reason === 'refusal') return c.json({ error: 'The AI declined to read this document. Fill in the fields by hand.' }, 422);
-    const text = res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('');
-    let raw: unknown;
-    try { raw = JSON.parse(text); } catch { return c.json({ error: 'The AI answer couldn’t be read. Fill in the fields by hand.' }, 502); }
-    return c.json({ suggestion: cleanSuggestion(raw, places, fallback), model: s.model });
-  } catch (e) {
-    const msg = serviceError(e);
-    if (!msg) throw e;
-    return c.json({ error: `${msg} You can fill in the fields by hand.` }, 502);
-  } finally {
-    await aiUsageRow(c.env, user.username, 'document', s.model, inTok, outTok, micro).run();
+  const r = await askJson(c.env, user.username, { feature: 'document', model: s.model, effort: 'low', maxTokens: 8000, schema: answerSchema(places), content: [part, { type: 'text', text: prompt }] });
+  if (!r.ok) {
+    if (r.why === 'service') return c.json({ error: `${r.message} You can fill in the fields by hand.` }, 502);
+    return c.json({ error: `${r.why === 'refusal' ? 'The AI declined to read this document.' : 'The AI answer couldn’t be read.'} Fill in the fields by hand.` }, r.why === 'refusal' ? 422 : 502);
   }
+  return c.json({ suggestion: cleanSuggestion(r.data, places, fallback), model: s.model });
 });
 
 /** Document control dashboard: totals, work in progress, reviews and expiry coming up, downloads. Staff only. */
@@ -681,38 +664,23 @@ knowledge.post('/:id/digest', async (c) => {
     source = 'the written summary';
   } else return c.json({ error: 'This document has no file or summary to make slides from.' }, 400);
   const kind = d.section === 'lesson' ? ADD_TYPES[(d.doc_type ?? 'lesson_learnt') as AddType].label.toLowerCase() : ADD_TYPES[d.section as Exclude<typeof d.section, 'lesson'>].label;
-  let micro = 0, inTok = 0, outTok = 0;
-  try {
-    const res = await client(c.env).beta.messages.create({
-      model: s.model, max_tokens: 16000,
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: digestSchema() } },
-      messages: [{ role: 'user', content: [part, { type: 'text', text: digestPrompt({ title: d.title, docNo: d.doc_no, kind, summary: d.summary, keyAction: d.key_action }) }] }],
-      ...fallbackFor(s.model),
-    });
-    micro = costMicroUsd(res.usage, s.model);
-    inTok = res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-    outTok = res.usage.output_tokens;
-    if (res.stop_reason === 'refusal') return c.json({ error: 'The AI declined to read this document.' }, 422);
-    if (res.stop_reason === 'max_tokens') return c.json({ error: 'The document is too long for one pass. Try again, or ask an admin.' }, 422);
-    let raw: unknown;
-    try { raw = JSON.parse(res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('')); }
-    catch { return c.json({ error: 'The AI answer couldn’t be read. Try again.' }, 502); }
-    const dg = cleanDigest(raw, d.title);
-    if (!dg.mindmap.branches.length) return c.json({ error: 'The AI couldn’t make the mind map from this document. Try again.' }, 502);
-    await c.env.DB.batch([
-      c.env.DB.prepare(`INSERT INTO knowledge_digests (doc_id, revision, slides, mindmap, source, model, made_by) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (doc_id, revision) DO UPDATE SET slides = excluded.slides, mindmap = excluded.mindmap, source = excluded.source, model = excluded.model, made_by = excluded.made_by, made_at = excluded.made_at`)
-        .bind(d.id, d.revision, JSON.stringify(dg.slides), JSON.stringify(dg.mindmap), source, s.model, user.username),
-      audit(c.env, user, 'digest', d.id, `Mind map for ${d.doc_no ?? d.title} Rev ${d.revision} from ${source}`),
-    ]);
-    return c.json({ digest: dg, revision: d.revision, source, made_at: now() });
-  } catch (e) {
-    const msg = serviceError(e);
-    if (!msg) throw e;
-    return c.json({ error: msg }, 502);
-  } finally {
-    await aiUsageRow(c.env, user.username, 'document', s.model, inTok, outTok, micro).run();
+  const r = await askJson(c.env, user.username, {
+    feature: 'document', model: s.model, effort: 'medium', maxTokens: 16000, schema: digestSchema(),
+    content: [part, { type: 'text', text: digestPrompt({ title: d.title, docNo: d.doc_no, kind, summary: d.summary, keyAction: d.key_action }) }],
+  });
+  if (!r.ok) {
+    return c.json({ error: r.why === 'service' ? r.message : r.why === 'refusal' ? 'The AI declined to read this document.' : r.why === 'max_tokens' ? 'The document is too long for one pass. Try again, or ask an admin.' : 'The AI answer couldn’t be read. Try again.' },
+      r.why === 'refusal' || r.why === 'max_tokens' ? 422 : 502);
   }
+  const dg = cleanDigest(r.data, d.title);
+  if (!dg.mindmap.branches.length) return c.json({ error: 'The AI couldn’t make the mind map from this document. Try again.' }, 502);
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO knowledge_digests (doc_id, revision, slides, mindmap, source, model, made_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (doc_id, revision) DO UPDATE SET slides = excluded.slides, mindmap = excluded.mindmap, source = excluded.source, model = excluded.model, made_by = excluded.made_by, made_at = excluded.made_at`)
+      .bind(d.id, d.revision, JSON.stringify(dg.slides), JSON.stringify(dg.mindmap), source, s.model, user.username),
+    audit(c.env, user, 'digest', d.id, `Mind map for ${d.doc_no ?? d.title} Rev ${d.revision} from ${source}`),
+  ]);
+  return c.json({ digest: dg, revision: d.revision, source, made_at: now() });
 });
 
 // ---- reference manuals: an uncontrolled folder library ------------------------------------------------------------

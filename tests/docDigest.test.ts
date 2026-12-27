@@ -3,10 +3,10 @@ import { cleanDigest, digestPrompt, digestSchema, mindSize } from '../src/shared
 import { readAllowed, ruleFor } from '../src/worker/permissions';
 
 describe('mind map (6z.16, slides removed in 6z.20)', () => {
-  it('asks for a fixed shape: slides of known kinds and a three-level mind map', () => {
+  it('asks for a fixed shape: a three-level mind map and nothing else', () => {
     const s = digestSchema();
-    expect(s.required).toEqual(['slides', 'mindmap']);
-    expect(s.properties.slides.items.properties.kind.enum).toEqual(['title', 'points', 'steps', 'warning', 'question']);
+    expect(s.required).toEqual(['mindmap']);
+    expect(Object.keys(s.properties)).toEqual(['mindmap']);
     const branch = s.properties.mindmap.properties.branches.items as { properties: { children: { items: { properties: { children: { items: { required: string[] } } } } } } };
     expect(branch.properties.children.items.properties.children.items.required).toEqual(['label', 'kind']);
     const tagged = cleanDigest({ slides: [], mindmap: { center: 'Gauge run', branches: [{ label: 'Stop the job', kind: 'stop', children: [{ label: 'Over-pull', kind: '', children: [{ label: '> 200 lb', kind: 'stop' }, { label: 'x', kind: 'bogus' }] }] }] } }, 'T');
@@ -15,7 +15,7 @@ describe('mind map (6z.16, slides removed in 6z.20)', () => {
     const p = digestPrompt({ title: 'Rope socket', docNo: 'SWI-7', kind: 'Standard Work Instruction (SWI)', summary: 'Make up and test', keyAction: null });
     expect(p).toContain('Never add steps');
     expect(p).toContain('Make up and test');
-    expect(p).toContain('slides: []');
+    expect(p).not.toContain('slides');
   });
   it('cleans the answer: slides dropped, empty branches go, sizes are capped', () => {
     const d = cleanDigest({

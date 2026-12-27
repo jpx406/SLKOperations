@@ -47,6 +47,8 @@ describe('Forms and work instructions (6z.15)', () => {
     expect(await extractText('f.xlsx', xlsx)).toBe('Daily unit checklist\nFRM-001');
     expect(await extractText('a.pdf', enc('%PDF'))).toBeNull();
     expect(await extractText('notes.txt', enc('hello'))).toBe('hello');
+    const long = await extractText('long.txt', enc('x'.repeat(150_001)));
+    expect(long?.endsWith('Only its first part is given here.]')).toBe(true);
   });
   it('asks for every field with a fixed shape, and cleans the answer before it reaches the form', () => {
     const schema = answerSchema(MINE);

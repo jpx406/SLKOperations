@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { AI_DEFAULTS, AI_TOOLS, checkSettings, costMicroUsd, limitCheck, parseSettings, shapeResult, toolPaths, toolsFor } from '../src/shared/ai';
-import { runTool } from '../src/worker/ai';
+import { AI_DEFAULTS, AI_TOOLS, checkSettings, costMicroUsd, limitCheck, parseSettings, shapeResult, systemPrompt, toolPaths, toolsFor, trim } from '../src/shared/ai';
+import { answerSchema } from '../src/shared/docAnalysis';
+import { digestSchema } from '../src/shared/docDigest';
+import { TEMPLATE_SCHEMA, cleanTemplate, templateFromAi } from '../src/shared/forms';
+import { lessonSchema } from '../src/shared/lessons';
+import { askJson, runTool } from '../src/worker/ai';
 import { readAllowed, ruleFor } from '../src/worker/permissions';
 
 const view = { view: true, edit: false, delete: false };
@@ -33,6 +37,11 @@ describe('AI Agent settings and limits', () => {
       { type: 'fallback_message', input_tokens: 1000, output_tokens: 100, model: 'claude-opus-4-8' },
     ] };
     expect(costMicroUsd(withFallback, 'claude-opus-5-5')).toBe(4000 + 5000 + 2500); // unknown models at the highest rate
+    expect(costMicroUsd({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1000 }, 'claude-sonnet-5-5')).toBe(100);
+    expect(costMicroUsd({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1000 }, 'claude-opus-5-6')).toBe(200);
+    // Haiku costs more once the whole prompt, cached part included, passes 100,000 tokens
+    expect(costMicroUsd({ input_tokens: 100_000, output_tokens: 1000 }, 'claude-haiku-5-5')).toBe(10_000 + 500);
+    expect(costMicroUsd({ input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 100_000 }, 'claude-haiku-5-5')).toBe(500 + 2500 + 5000);
   });
 });
 
@@ -96,6 +105,23 @@ describe('AI Agent tools', () => {
     const refused = async () => new Response(JSON.stringify({ error: 'Your access does not include this page' }), { status: 403 });
     expect(await runTool('get_job', { id: 'j1' }, ['get_job'], refused)).toEqual({ error: 'Your access does not include this page' });
   });
+  it('says so when a list was cut, and cuts whole rows', () => {
+    const v = { month: '2026-10', days: 31, people: Array.from({ length: 1000 }, (_, i) => ({ name: `Person ${i}`, field: i })) };
+    const cut = trim(v, 5000) as typeof v & { truncated: string };
+    expect(JSON.stringify(cut).length).toBeLessThanOrEqual(5000);
+    expect(cut.month).toBe('2026-10');
+    expect(cut.people[0]).toEqual({ name: 'Person 0', field: 0 });
+    expect(cut.truncated).toContain(`first ${cut.people.length} of 1000 people`);
+    expect(trim({ a: 1 })).toEqual({ a: 1 });
+    const jobs = Array.from({ length: 500 }, (_, i) => ({ id: `j${i}` }));
+    expect(shapeResult('find_jobs', {}, [jobs])).toMatchObject({ found: 500, found_note: expect.stringContaining('may be more') });
+    expect(shapeResult('find_jobs', {}, [jobs.slice(1)])).not.toHaveProperty('found_note');
+    const rows = Array.from({ length: 45 }, (_, i) => ({ id: `j${i}`, unit_number: `SL-${i}`, start_date: '2026-10-02', services: [], domains: [], crew: [] }));
+    expect(shapeResult('job_statistics', { group_by: 'unit' }, [{ rows }])).toMatchObject({ breakdown_note: 'The first 40 of 45 groups.' });
+  });
+  it('no longer tells people to unlock revenue with a password (removed in 6m)', () => {
+    expect(JSON.stringify(AI_TOOLS) + systemPrompt({ fullName: 'A', role: 'SDM', countries: ['Saudi Arabia'], today: '2026-12-27' })).not.toMatch(/unlock|password/i);
+  });
   it('keeps the chat behind the ai_agent tab and the settings behind admin', () => {
     expect(ruleFor('POST', '/api/ai/chat')).toMatchObject({ menu: 'ai_agent', action: 'view' });
     expect(ruleFor('PUT', '/api/admin/ai')).toMatchObject({ menu: 'users', action: 'edit' });
@@ -155,11 +181,93 @@ describe('AI Agent loop', () => {
     expect(inserts[0].slice(2)).toEqual(['agent', 'claude-opus-5-5', 2200, 70, 2200 * 4 + 70 * 20]);
   });
 
+  it('answers from what it has on the last turn, instead of stopping without an answer', async () => {
+    const { env, inserts } = fakeEnv({ enabled: true });
+    const sent: { tool_choice?: { type: string }; cache_control?: unknown }[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
+      const b = JSON.parse(init.body);
+      sent.push(b);
+      const r = b.tool_choice?.type === 'none' ? { stop_reason: 'end_turn', content: [{ type: 'text', text: 'So far: T1.' }] }
+        : { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `a${sent.length}`, name: 'find_jobs', input: { q: 'A' } }, { type: 'tool_use', id: `b${sent.length}`, name: 'find_jobs', input: { q: 'B' } }] };
+      return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 }, ...r }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const { aiChat } = await import('../src/worker/ai');
+      const out = await aiChat(ctx(env, { messages: [{ role: 'user', content: 'Find it' }] }, { jobs: view }) as never, async () => new Response('[]')) as unknown as { b: { reply: string; note: string; tools: { input: { q: string } }[] } };
+      expect(out.b.reply).toBe('So far: T1.');
+      expect(out.b.note).toContain('limit of lookups');
+      expect(out.b.tools.slice(0, 2).map((x) => x.input.q)).toEqual(['A', 'B']);
+    } finally { globalThis.fetch = realFetch; }
+    expect(sent).toHaveLength(8);
+    expect(sent.filter((x) => x.tool_choice)).toHaveLength(1);
+    expect(sent[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(inserts).toHaveLength(1);
+  });
+
   it('refuses before calling the model when the agent is off', async () => {
     const { env } = fakeEnv({ enabled: false });
     const { aiChat } = await import('../src/worker/ai');
     const out = await aiChat(ctx(env, { messages: [{ role: 'user', content: 'hi' }] }, { ai_agent: view }) as never, async () => new Response('{}')) as unknown as { status: number };
     expect(out.status).toBe(429);
+  });
+});
+
+describe('answers in a fixed shape', () => {
+  const inserts: unknown[][] = [];
+  const env = { ANTHROPIC_API_KEY: 'k', DB: { prepare: () => ({ bind: (...a: unknown[]) => ({ run: async () => { inserts.push(a); return {}; } }) }) } } as never;
+  const ask = async (replies: { stop_reason: string; text?: string }[]) => {
+    inserts.length = 0;
+    const sent: Record<string, unknown>[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_u: unknown, init: { body: string }) => {
+      sent.push(JSON.parse(init.body));
+      const r = replies.shift()!;
+      return new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', stop_sequence: null, stop_reason: r.stop_reason, content: r.text === undefined ? [] : [{ type: 'text', text: r.text }], usage: { input_tokens: 100, output_tokens: 10 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try { return { sent, out: await askJson(env, 'NESR-1', { feature: 'document', model: 'claude-opus-5-6', effort: 'low', maxTokens: 1000, schema: { type: 'object' }, content: 'x' }) }; } finally { globalThis.fetch = realFetch; }
+  };
+  it('asks once more when the model stops without matching the shape, and counts both', async () => {
+    const { sent, out } = await ask([{ stop_reason: 'schema_enforcement_failed', text: '{"a":' }, { stop_reason: 'end_turn', text: '{"a":1}' }]);
+    expect(out).toEqual({ ok: true, data: { a: 1 } });
+    expect(sent).toHaveLength(2);
+    expect(sent[0].tool_choice).toBeUndefined();
+    expect(sent[0].output_config).toEqual({ effort: 'low', format: { type: 'json_schema', schema: { type: 'object' } } });
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0].slice(1)).toEqual(['NESR-1', 'document', 'claude-opus-5-6', 200, 20, 200 * 4 + 20 * 20]);
+    const twice = await ask([{ stop_reason: 'schema_enforcement_failed' }, { stop_reason: 'schema_enforcement_failed' }]);
+    expect(twice.out).toEqual({ ok: false, why: 'unreadable' });
+  });
+  it('never reads a refused or cut answer as a finished one', async () => {
+    expect((await ask([{ stop_reason: 'refusal', text: '{"a":1}' }])).out).toEqual({ ok: false, why: 'refusal' });
+    expect((await ask([{ stop_reason: 'max_tokens', text: '{"a":1}' }])).out).toEqual({ ok: false, why: 'max_tokens' });
+    expect((await ask([{ stop_reason: 'end_turn', text: 'sorry' }])).out).toEqual({ ok: false, why: 'unreadable' });
+  });
+  it('uses only shapes the API accepts: closed objects with every key required', () => {
+    const check = (v: unknown): void => {
+      if (Array.isArray(v)) return v.forEach(check);
+      if (!v || typeof v !== 'object') return;
+      const o = v as Record<string, unknown>;
+      if (o.type === 'object') {
+        expect(o.additionalProperties).toBe(false);
+        expect([...(o.required as string[])].sort()).toEqual(Object.keys(o.properties as object).sort());
+      }
+      Object.values(o).forEach(check);
+    };
+    [TEMPLATE_SCHEMA, digestSchema(), lessonSchema(), answerSchema(['Saudi Arabia'])].forEach(check);
+  });
+  it('keeps what the assistant can’t write when it edits a JRA', () => {
+    const q = (id: string, points: number) => ({ id, section: 'A', text: `Question ${id}`, risk_if: 'no', points, required: true, scores: { yes: 0, no: points, na: 1 }, requirement: { when: ['no'], text: 'MOC' }, approver: { when: ['no'], text: 'QHSE' } });
+    const draft = { name: 'JRA', title: 'Job Risk Assessment', kind: 'jra', stage: 'preparation', code: 'F-1', revision: '4', sections: { A: 'Well' }, questions: [q('A1', 3), q('A2', 3)], approval_levels: [{ min: 0, label: 'SDM' }], exemption_points: 5, source_file: 'jra.xlsx' };
+    const ai = (id: string, points: number, text: string) => ({ id, section: 'A', text, required: true, options: [], risk_if: 'no', points, guidance: '', applies_if: 'always' });
+    const raw = { name: 'JRA', kind: 'jra', stage: 'preparation', code: '', revision: '', sections: [{ key: 'A', title: 'Well' }], questions: [ai('A1', 3, 'Reworded'), ai('A2', 9, 'Question A2'), ai('', 2, 'New one')], approval_levels: draft.approval_levels, notes: [], summary: 'x' };
+    const r = cleanTemplate(templateFromAi(raw, draft));
+    if ('error' in r) throw new Error(r.error);
+    expect(r.template).toMatchObject({ title: 'Job Risk Assessment', code: 'F-1', revision: '4', exemption_points: 5, source_file: 'jra.xlsx', sections: { A: 'Well' } });
+    expect(r.template.questions[0]).toMatchObject({ id: 'A1', text: 'Reworded', scores: { na: 1 }, requirement: { text: 'MOC' }, approver: { text: 'QHSE' } });
+    expect(r.template.questions[1].points).toBe(9); // the new points count, not the old per-answer ones
+    expect(r.template.questions[1].scores).toBeUndefined();
+    expect(r.template.questions[2]).toMatchObject({ id: 'A3', text: 'New one' });
   });
 });
 
@@ -194,8 +302,10 @@ describe('help guide and assistant', () => {
     } finally { globalThis.fetch = realFetch; }
     expect(body.tools).toBeUndefined();
     expect(body.output_config).toEqual({ effort: 'low' });
-    expect(String(body.system)).toContain('## Jobs: stages, fields and locks');
-    expect(String(body.system)).not.toContain('## Administration');
+    const system = body.system as { text: string; cache_control?: unknown }[];
+    expect(system[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(system[0].text).toContain('## Jobs: stages, fields and locks');
+    expect(system[0].text).not.toContain('## Administration');
     expect(inserts.at(-1)?.slice(2)).toEqual(['assistant', 'claude-opus-5-5', 3000, 30, 3000 * 4 + 30 * 20]);
     const { ruleFor } = await import('../src/worker/permissions');
     expect(ruleFor('POST', '/api/ai/assistant')).toMatchObject({ menu: 'ai_assistant', action: 'view' });

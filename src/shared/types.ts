@@ -9,6 +9,9 @@ export type BuiltinRole =
 // eslint-disable-next-line @typescript-eslint/ban-types
 export type Role = BuiltinRole | (string & {});
 
+/** The most jobs GET /api/jobs returns, newest first. A list this long may leave out older jobs. */
+export const JOBS_LIMIT = 500;
+
 export type JobStatus = 'planned' | 'ongoing' | 'completed' | 'canceled';
 export type YesNo = 'yes' | 'no' | 'na' | 'other';
 

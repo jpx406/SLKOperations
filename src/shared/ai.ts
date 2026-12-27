@@ -4,11 +4,16 @@
 
 import { rowSummary, type Code } from './attendance';
 import { kpis, groupBy, type StatJob } from './stats';
+import { JOBS_LIMIT } from './types';
 
+interface ModelPrice { inUsd: number; outUsd: number; cacheReadUsd: number }
+// `long`: the price of a request whose whole prompt is over `over` tokens. `note`: what an admin must know before picking it.
 export const AI_MODELS = [
+  { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', inUsd: 4, outUsd: 20, cacheReadUsd: 0.2, note: 'Opus 5.6 works only if the Anthropic account keeps data for 30 days. With zero data retention, every request fails: pick Opus 5.5 there.' },
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', inUsd: 4, outUsd: 20, cacheReadUsd: 0.2 },
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', inUsd: 2, outUsd: 10, cacheReadUsd: 0.2 },
-  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', inUsd: 0.1, outUsd: 0.5, cacheReadUsd: 0.01 },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', inUsd: 2, outUsd: 10, cacheReadUsd: 0.1 },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', inUsd: 2, outUsd: 10, cacheReadUsd: 0.1 },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', inUsd: 0.1, outUsd: 0.5, cacheReadUsd: 0.01, long: { over: 100_000, inUsd: 0.5, outUsd: 2.5, cacheReadUsd: 0.05 } },
 ] as const;
 export type AiModel = (typeof AI_MODELS)[number]['id'];
 // a fallback can land on an older model; priced at the most expensive one we might meet so the budget never under-counts
@@ -53,9 +58,12 @@ interface UsageLike {
 
 /** Cost in micro-USD. Dollars per million tokens equal micro-dollars per token, so prices multiply straight in. */
 export function costMicroUsd(usage: UsageLike, model: string): number {
-  const price = (m: string | null | undefined) => AI_MODELS.find((x) => x.id === m) ?? FALLBACK_PRICE;
+  const price = (m: string | null | undefined, prompt: number): ModelPrice => {
+    const x = AI_MODELS.find((y) => y.id === m);
+    return x ? ('long' in x && prompt > x.long.over ? x.long : x) : FALLBACK_PRICE;
+  };
   const one = (u: Omit<UsageLike, 'iterations'>, m: string | null | undefined) => {
-    const p = price(m);
+    const p = price(m, u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0));
     return u.input_tokens * p.inUsd + (u.cache_creation_input_tokens ?? 0) * p.inUsd * 1.25 + (u.cache_read_input_tokens ?? 0) * p.cacheReadUsd + u.output_tokens * p.outUsd;
   };
   const it = usage.iterations?.filter((i) => i.type === 'message' || i.type === 'fallback_message');
@@ -84,7 +92,7 @@ const FILTER_PROPS = {
   domain: { type: 'array', items: { type: 'string' }, description: 'Service domains' },
   account: { type: 'array', items: { type: 'string' }, description: 'Accounts (job location)' },
   area: { type: 'array', items: { type: 'string' }, description: 'Areas (field)' },
-  conveyance: { type: 'array', items: { type: 'string' } },
+  conveyance: { type: 'array', items: { type: 'string' }, description: 'Conveyance names as the app shows them; use group_by conveyance to see them' },
 } as const;
 
 export interface AiToolDef {
@@ -104,43 +112,43 @@ export const AI_TOOLS: AiToolDef[] = [
   },
   {
     name: 'find_jobs',
-    description: 'Search jobs by ticket, well, rig, SDM or unit (newest first, at most 40). Returns id, ticket, status, dates, unit, well, SDM.',
+    description: 'Search jobs by ticket, well, rig, SDM or unit (newest first, at most 40). Returns id, ticket, status, dates, unit, well, SDM. For counts and totals use job_statistics instead, which is not cut.',
     input_schema: { type: 'object', properties: { q: { type: 'string', description: 'Text to look for' }, status: { type: 'string', enum: ['planned', 'ongoing', 'completed', 'canceled', 'all'] } }, additionalProperties: false },
     menus: ['jobs', 'schedule'],
   },
   {
     name: 'get_job',
-    description: 'Everything recorded on one job, by its id (from find_jobs).',
+    description: 'Everything recorded on one job: dates, unit, well data, services, toolstring, NPT, failure and closure fields. Use it after find_jobs when the question is about one job; the id comes from there, not the ticket number.',
     input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
     menus: ['jobs', 'schedule'],
   },
   {
     name: 'failure_roster',
-    description: 'Failure Roster entries (newest first, at most 60) and a monthly summary, plus jobs with NPT but no 8 Min. Facts and failed jobs missing from the roster.',
+    description: 'The Incidents Dashboard: failure entries (newest first, at most 60) with category, severity, action status and what happened, a monthly summary, and the jobs with NPT but no Q-Incident report or missing from the roster. Use it for "what failed", "how severe" and "which actions are open"; for failure counts by unit or service use job_statistics.',
     input_schema: { type: 'object', properties: { severity: { type: 'string', enum: ['minor', 'moderate', 'major', 'catastrophic'] }, month: { type: 'string', description: 'YYYY-MM' } }, additionalProperties: false },
     menus: ['failure_roster'],
   },
   {
     name: 'eight_min_facts',
-    description: '8 Min. Facts reports (NPT incident reports), newest first, at most 60.',
+    description: 'Q-Incident reports, also called 8 Min. Facts: the first report written after NPT or an incident. Newest first, at most 60: log number, title, well, ticket, total NPT, severity, and whether it is saved or already sent. Use it to find a report or see which are not sent.',
     input_schema: { type: 'object', properties: { status: { type: 'string', enum: ['saved', 'sent'] }, q: { type: 'string', description: 'Log number, title, well or ticket' } }, additionalProperties: false },
     menus: ['eight_min_facts'],
   },
   {
     name: 'attendance_month',
-    description: 'Attendance for one month: per person, days in the field, on leave and unmarked.',
+    description: 'Attendance for one calendar month: per person, days in the field, on leave and unmarked, and whether the month is approved. Call it once per month when the question covers several.',
     input_schema: { type: 'object', properties: { month: { type: 'string', description: 'YYYY-MM' } }, required: ['month'], additionalProperties: false },
     menus: ['attendance'],
   },
   {
     name: 'reconciliation_findings',
-    description: 'Open reconciliation findings between SLK jobs and WIREGUARD runs (unlinked runs, mismatches).',
+    description: 'Differences found between SLK jobs and the runs logged in WIREGUARD (runs with no job, jobs with no run, dates or units that do not match), at most 60. Open ones unless status says otherwise.',
     input_schema: { type: 'object', properties: { status: { type: 'string', enum: ['open', 'explained', 'resolved'] } }, additionalProperties: false },
     menus: ['reconciliation'],
   },
   {
     name: 'sales_revenue',
-    description: 'Revenue entered on jobs, totalled by account and by month, and completed jobs still missing revenue. Needs the person to have unlocked bonus and revenue figures with their password.',
+    description: 'Revenue entered on jobs, totalled by account and by month, and completed jobs still missing revenue. Amounts are in the currency returned.',
     input_schema: { type: 'object', properties: { ...FILTER_PROPS }, additionalProperties: false },
     menus: ['sales_dashboard'],
   },
@@ -245,15 +253,19 @@ export function shapeResult(name: string, input: Record<string, unknown>, bodies
         return col ? [(r[col] as string) ?? null] : [];
       };
       const k = kpis(rows) as unknown as Rec;
+      const breakdown = () => {
+        const groups = groupBy(rows, key, value);
+        return { breakdown: groups.slice(0, 40).map((g) => ({ [dim]: g.label, [measure]: round(g.value), jobs: g.ids.length })), ...(groups.length > 40 ? { breakdown_note: `The first 40 of ${groups.length} groups.` } : {}) };
+      };
       return {
         jobs: rows.length,
         totals: Object.fromEntries(Object.entries(k).map(([x, v]) => [x, typeof v === 'number' ? round(v) : v])),
-        ...(dim ? { breakdown: groupBy(rows, key, value).slice(0, 40).map((g) => ({ [dim]: g.label, [measure]: round(g.value), jobs: g.ids.length })) } : {}),
+        ...(dim ? { ...breakdown() } : {}),
       };
     }
     case 'find_jobs': {
       const list = (a as Rec[]) ?? [];
-      return { found: list.length, jobs: list.slice(0, 40).map((j) => pick(j, ['id', 'ticket_no', 'status', 'start_date', 'end_date', 'unit_number', 'well', 'rig', 'location', 'field', 'sdm_username', 'npt_hours', 'failure'])) };
+      return { found: list.length, ...(list.length >= JOBS_LIMIT ? { found_note: `The list stops at ${JOBS_LIMIT}; there may be more. Use job_statistics for a count.` } : {}), jobs: list.slice(0, 40).map((j) => pick(j, ['id', 'ticket_no', 'status', 'start_date', 'end_date', 'unit_number', 'well', 'rig', 'location', 'field', 'sdm_username', 'npt_hours', 'failure'])) };
     }
     case 'failure_roster': {
       const list = (a as Rec[]) ?? [];
@@ -268,10 +280,10 @@ export function shapeResult(name: string, input: Record<string, unknown>, bodies
       const days = body.days ?? [];
       const codes = new Map<string, Code>((body.entries ?? []).map((e) => [`${e.employee_id}|${e.day}`, e.code]));
       const approved = new Set((body.approvals ?? []).map((x) => x.employee_id));
-      return trim({
+      return {
         month: str(input.month), days: days.length,
         people: (body.people ?? []).map((p) => ({ name: p.full_name, title: p.title, group: p.group_name, approved: approved.has(String(p.id)), ...rowSummary(days.map((d) => codes.get(`${p.id}|${d}`))) })),
-      });
+      };
     }
     case 'reconciliation_findings': {
       const list = (a as Rec[]) ?? [];
@@ -310,14 +322,23 @@ export function shapeResult(name: string, input: Record<string, unknown>, bodies
         : { document: doc, mindmap: null, note: dg.reason ?? 'No mind map yet. Answer from the summary only, and suggest opening the document\'s Mind map once so it is made.' };
     }
     default:
-      return trim(a);
+      return a;
   }
 }
 
-/** Keeps a tool result under a size the model reads comfortably. */
+/** Keeps a tool result under a size the model reads comfortably: whole rows are left off the longest list, and it says so. */
 export function trim(v: unknown, max = 30_000): unknown {
   const s = JSON.stringify(v);
   if (s === undefined || s.length <= max) return v;
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const longest = Object.entries(v).filter((e): e is [string, unknown[]] => Array.isArray(e[1])).map(([k, rows]) => ({ k, rows, size: JSON.stringify(rows).length })).sort((x, y) => y.size - x.size)[0];
+    if (longest) {
+      let room = max - (s.length - longest.size) - 200;
+      const kept: unknown[] = [];
+      for (const r of longest.rows) { room -= JSON.stringify(r).length + 1; if (room < 0) break; kept.push(r); }
+      if (kept.length) return { ...v, [longest.k]: kept, truncated: `Only the first ${kept.length} of ${longest.rows.length} ${longest.k} are here. Ask for less (a shorter period, a filter) to see the rest.` };
+    }
+  }
   return { truncated: true, note: `Only the first ${max} characters are shown; ask a narrower question for the rest.`, partial: s.slice(0, max) };
 }
 
@@ -330,10 +351,10 @@ export const STARTER_PROMPTS = [
   'Are there open reconciliation findings I should look at?',
 ];
 
-export function systemPrompt(p: { fullName: string; role: string; countries: string[]; today: string; tools: string[] }) {
+export function systemPrompt(p: { fullName: string; role: string; countries: string[]; today: string }) {
   return `You are the AI Agent in SLK Operations Hub, NESR's slickline operations app. You answer questions about jobs, NPT, failures, attendance, reconciliation, revenue and the procedures and lessons in the Knowledge Hub for ${p.fullName} (${p.role}), whose data covers ${p.countries.join(', ') || 'no countries'}. Today is ${p.today} (Riyadh).
 
-Answer only from what the tools return. The tools read the same pages this person can open, with their permissions; if a tool says access is refused or a page needs unlocking, say so plainly and do not guess the figures. If the tools can't answer the question, say what is missing. You can't change anything in the app; if asked to, say where in SLK Operations Hub the person can do it themselves.
+Answer only from what the tools return. The tools read the same pages this person can open, with their permissions; if a tool says access is refused, say so plainly and do not guess the figures. If a result says it was cut, narrow the question and call the tool again, or say what is left out. If the tools can't answer the question, say what is missing. You can't change anything in the app; if asked to, say where in SLK Operations Hub the person can do it themselves.
 
-Keep answers short and concrete: lead with the number or the answer, then a few lines of support. Use tables (Markdown) for lists of more than three items. Give dates as 12 Oct 2026. Name the period and filters you used. For a question about how a job is done, a limit, a client requirement or a past lesson, use find_documents then document_mindmap, answer from the mind map, and name the document (number, title, revision). Tools available to this person: ${p.tools.join(', ') || 'none'}.`;
+Keep answers short and concrete: lead with the number or the answer, then a few lines of support. Use tables (Markdown) for lists of more than three items. Give dates as 12 Oct 2026. Name the period and filters you used. For a question about how a job is done, a limit, a client requirement or a past lesson, use find_documents then document_mindmap, answer from the mind map, and name the document (number, title, revision).`;
 }

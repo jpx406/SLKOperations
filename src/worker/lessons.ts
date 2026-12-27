@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { riyadhDay } from '../shared/dates';
 import type Anthropic from '@anthropic-ai/sdk';
 import { checkUpload } from '../shared/attachments';
-import { costMicroUsd, limitCheck } from '../shared/ai';
+import { limitCheck } from '../shared/ai';
 import { extractText } from '../shared/docAnalysis';
 import { DEFAULT_COPY_SETTINGS, copySettingsOf, slideTemplate, type CopySettings } from '../shared/companyCopy';
 import { GLOBAL, fileKey, placeCode } from '../shared/knowledge';
@@ -16,9 +16,9 @@ import { lessonPdf, type PdfImage } from '../shared/lessonPdf';
 import { brandTemplate, lessonPptx, templateLogo, templateStyle } from '../shared/lessonPptx';
 import { roleLabel } from '../shared/roles';
 import { unzip } from '../shared/xlsxRead';
-import { client, fallbackFor, loadSettings, serviceError, spend } from './ai';
+import { askJson, loadSettings, spend } from './ai';
 import type { AppBindings, AuthedUser, Env } from './env';
-import { aiUsageRow, knowledgeSetting, logRow, sendEmail } from './lib';
+import { knowledgeSetting, logRow, sendEmail } from './lib';
 
 // Lessons and best practices written in the app (Utilities, 6z.57). Knowledge Hub approvers and admins start one on
 // a company template, by hand or drafted by AI from a failure report; it goes to a reviewer and an approver chosen
@@ -540,39 +540,25 @@ lessons.post('/:id/analyse', async (c) => {
   } else {
     const text = await extractText(ok.name, bytes);
     if (!text) return c.json({ error: 'The report’s text couldn’t be read. Fill in the page by hand.' }, 400);
-    part = { type: 'text', text: `<document name="${ok.name}">\n${text.slice(0, 150_000)}\n</document>` };
+    part = { type: 'text', text: `<document name="${ok.name}">\n${text}\n</document>` };
   }
   const cats = await c.env.DB.prepare(`SELECT DISTINCT category FROM knowledge_docs WHERE section = 'lesson' AND category IS NOT NULL ORDER BY 1 LIMIT 60`).all<{ category: string }>();
-  let micro = 0, inTok = 0, outTok = 0;
-  try {
-    const res = await client(c.env).beta.messages.create({
-      model: s.model, max_tokens: 6000,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: lessonSchema() } },
-      messages: [{ role: 'user', content: [part, { type: 'text', text: lessonPrompt({ kind: l.kind, fileName: ok.name, today: riyadhToday(), categories: cats.results.map((r) => r.category) }) }] }],
-      ...fallbackFor(s.model),
-    });
-    micro = costMicroUsd(res.usage, s.model);
-    inTok = res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-    outTok = res.usage.output_tokens;
-    if (res.stop_reason === 'refusal') return c.json({ error: 'The AI declined to read this report. Fill in the page by hand.' }, 422);
-    const text = res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('');
-    let raw: unknown;
-    try { raw = JSON.parse(text); } catch { return c.json({ error: 'The AI answer couldn’t be read. Fill in the page by hand.' }, 502); }
-    const draft = cleanDraft(raw, l.kind);
-    const merged = cleanContent({ ...content, ...draft.content, pictures: content.pictures });
-    const title = l.title || draft.title;
-    await c.env.DB.batch([
-      c.env.DB.prepare('UPDATE lessons SET title = ?, content = ?, updated_by = ?, updated_at = ? WHERE id = ?').bind(title, JSON.stringify(merged), user.username, now(), l.id),
-      audit(c.env, user, 'ai_draft', l.id, `Drafted with AI from “${ok.name}”${added ? `, ${added} pictures added` : ''}`),
-    ]);
-    return c.json({ ok: true, pictures: added });
-  } catch (e) {
-    const msg = serviceError(e);
-    if (!msg) throw e;
-    return c.json({ error: `${msg} You can fill in the page by hand.` }, 502);
-  } finally {
-    await aiUsageRow(c.env, user.username, 'document', s.model, inTok, outTok, micro).run();
+  const r = await askJson(c.env, user.username, {
+    feature: 'document', model: s.model, effort: 'low', maxTokens: 10000, schema: lessonSchema(),
+    content: [part, { type: 'text', text: lessonPrompt({ kind: l.kind, fileName: ok.name, today: riyadhToday(), categories: cats.results.map((x) => x.category) }) }],
+  });
+  if (!r.ok) {
+    if (r.why === 'service') return c.json({ error: `${r.message} You can fill in the page by hand.` }, 502);
+    return c.json({ error: `${r.why === 'refusal' ? 'The AI declined to read this report.' : 'The AI answer couldn’t be read.'} Fill in the page by hand.` }, r.why === 'refusal' ? 422 : 502);
   }
+  const draft = cleanDraft(r.data, l.kind);
+  const merged = cleanContent({ ...content, ...draft.content, pictures: content.pictures });
+  const title = l.title || draft.title;
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE lessons SET title = ?, content = ?, updated_by = ?, updated_at = ? WHERE id = ?').bind(title, JSON.stringify(merged), user.username, now(), l.id),
+    audit(c.env, user, 'ai_draft', l.id, `Drafted with AI from “${ok.name}”${added ? `, ${added} pictures added` : ''}`),
+  ]);
+  return c.json({ ok: true, pictures: added });
 });
 
 // ---- the template and the arrangement -------------------------------------------------------------------------------
@@ -645,32 +631,14 @@ Rules for a professional result:
 - Use the whole area: share the spare height out so the page does not end with a big empty gap, and keep the columns' bottoms aligned.
 - Align box edges to each other on a 6 pt grid. Use two columns only where it helps (text beside pictures, or two short sections side by side); never make a text box narrower than 160 pt.
 Answer with every part's box.`;
-  let micro = 0, inTok = 0, outTok = 0;
-  try {
-    const schema = { type: 'object', additionalProperties: false, required: ['boxes'], properties: { boxes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'x', 'y', 'w', 'h'], properties: { id: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } } } } } };
-    const res = await client(c.env).beta.messages.create({
-      model: s.model, max_tokens: 3000,
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
-      messages: [{ role: 'user', content: prompt }],
-      ...fallbackFor(s.model),
-    });
-    micro = costMicroUsd(res.usage, s.model);
-    inTok = res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-    outTok = res.usage.output_tokens;
-    const text = res.content.filter((x): x is Anthropic.Beta.BetaTextBlock => x.type === 'text').map((x) => x.text).join('');
-    let raw: { boxes?: { id: string; x: number; y: number; w: number; h: number }[] };
-    try { raw = JSON.parse(text); } catch { return c.json({ error: 'The AI answer couldn’t be read. Use Tidy up, or move the boxes yourself.' }, 502); }
-    const ids = new Set(partsOf(m.input) as string[]);
-    const boxes = tidyBoxes(Object.fromEntries((raw.boxes ?? []).filter((x) => ids.has(x.id)).map((x) => [x.id, { x: x.x, y: x.y, w: x.w, h: x.h }])), m.input);
-    const laid = layoutLesson({ ...m.input, content: { ...content, layout: { mode: 'free', boxes } } });
-    return c.json({ boxes, issues: laid.issues });
-  } catch (e) {
-    const msg = serviceError(e);
-    if (!msg) throw e;
-    return c.json({ error: `${msg} Use Tidy up, or move the boxes yourself.` }, 502);
-  } finally {
-    await aiUsageRow(c.env, user.username, 'document', s.model, inTok, outTok, micro).run();
-  }
+  const schema = { type: 'object', additionalProperties: false, required: ['boxes'], properties: { boxes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'x', 'y', 'w', 'h'], properties: { id: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } } } } } };
+  const r = await askJson(c.env, user.username, { feature: 'document', model: s.model, effort: 'medium', maxTokens: 8000, schema, content: prompt });
+  if (!r.ok) return c.json({ error: `${r.why === 'service' ? r.message : 'The AI answer couldn’t be read.'} Use Tidy up, or move the boxes yourself.` }, 502);
+  const raw = (r.data ?? {}) as { boxes?: { id: string; x: number; y: number; w: number; h: number }[] };
+  const ids = new Set(partsOf(m.input) as string[]);
+  const boxes = tidyBoxes(Object.fromEntries((raw.boxes ?? []).filter((x) => ids.has(x.id)).map((x) => [x.id, { x: x.x, y: x.y, w: x.w, h: x.h }])), m.input);
+  const laid = layoutLesson({ ...m.input, content: { ...content, layout: { mode: 'free', boxes } } });
+  return c.json({ boxes, issues: laid.issues });
 });
 
 // ---- exports ----------------------------------------------------------------------------------------------------------

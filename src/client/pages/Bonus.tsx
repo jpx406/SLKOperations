@@ -48,8 +48,8 @@ export function BonusReport() {
   const statements = async () => {
     if (!(await ask({ title: `Email each person their approved bonus for the current filters (${people.length} people)?`, confirm: 'Email statements' }))) return;
     try {
-      const r = await api<{ sent: number; noEmail: string[]; mailer: boolean }>(`/bonus/statements?${filtersToQuery(filters)}`, { method: 'POST' });
-      setNotice({ tone: r.mailer ? 'success' : 'warning', text: r.mailer ? `${r.sent} statement${r.sent === 1 ? '' : 's'} sent.${r.noEmail.length ? ` No email on the roster for ${r.noEmail.join(', ')}.` : ''}` : 'Email sending isn’t switched on yet (Cloudflare Email Service). Nothing was sent.' });
+      const r = await api<{ sent: number; noEmail: string[]; failed: string[]; mailer: boolean }>(`/bonus/statements?${filtersToQuery(filters)}`, { method: 'POST' });
+      setNotice({ tone: r.mailer && !r.failed.length ? 'success' : 'warning', text: r.mailer ? `${r.sent} statement${r.sent === 1 ? '' : 's'} sent.${r.noEmail.length ? ` No email on the roster for ${r.noEmail.join(', ')}.` : ''}${r.failed.length ? ` The email could not be sent to ${r.failed.join(', ')}.` : ''}` : 'Email sending isn’t switched on yet (Cloudflare Email Service). Nothing was sent.' });
     } catch (e) { setNotice({ tone: 'danger', text: (e as ApiError).message }); }
   };
   return (

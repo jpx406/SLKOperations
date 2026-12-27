@@ -120,7 +120,7 @@ SAPESCO and Gulf Energy copies: when a Global NESR SOP or SWI is saved with its 
   },
   {
     id: 'ai', title: 'AI Agent and the help assistant', menus: ['ai_agent', 'ai_assistant'],
-    body: `The help assistant (Ask, in the header) answers questions about how to use SLK Operations Hub from this guide; it can't see any job data. The AI Agent (Administration → AI Agent) answers questions about your data, reading only the pages you can open with your access; revenue needs the Sales or Bonus page unlocked first. Neither can change anything. An admin sets them on or off, the model, the monthly budget and the messages per person per day.`,
+    body: `The help assistant (Ask, in the header) answers questions about how to use SLK Operations Hub from this guide; it can't see any job data. The AI Agent (Administration → AI Agent) answers questions about your data, reading only the pages you can open with your access, including the procedures and lessons in the Knowledge Hub. Neither can change anything. An admin sets them on or off, the model, the monthly budget and the messages per person per day.`,
   },
   {
     id: 'admin', title: 'Administration', menus: ['users'], adminOnly: true,

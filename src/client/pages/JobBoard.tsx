@@ -4,7 +4,7 @@ import { useDeferredValue, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { activeFilterCount, filtersToQuery } from '../../shared/filters';
 import { STAGES, stagePercent, type Stage } from '../../shared/stages';
-import type { Job } from '../../shared/types';
+import { JOBS_LIMIT, type Job } from '../../shared/types';
 import { ApiError, api } from '../api';
 import { useMe } from '../auth';
 import { FilterBar, useFilters } from '../components/FilterBar';
@@ -83,6 +83,7 @@ export function JobBoard() {
       <FilterBar optionsPath="/filter-options" variant="panel" />
       {jobs.data && <AccountLegend counts={accountCounts(jobs.data)} />}
 
+      {(jobs.data?.length ?? 0) >= JOBS_LIMIT && <div className="mb-3"><Banner tone="warning">Showing the latest {JOBS_LIMIT} jobs. Search or narrow the filters to see older ones.</Banner></div>}
       {jobs.isPending && <div className="flex flex-col gap-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-28" />)}</div>}
       {jobs.isError && <Banner tone="danger" action={<Button size="sm" onClick={() => jobs.refetch()}>Retry</Button>}>Couldn't load jobs. {jobs.error.message}</Banner>}
       {jobs.data && !list.length && (filtered || onlyAttention

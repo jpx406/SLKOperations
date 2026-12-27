@@ -26,27 +26,22 @@ const node = (depth: number): Record<string, unknown> => ({
   properties: { label: str, kind: kindProp, children: { type: 'array', items: depth > 0 ? node(depth - 1) : leaf } },
 });
 
-/** The answer's fixed shape: up to 12 slides, and a mind map three levels deep. */
+/** The answer's fixed shape: a mind map three levels deep. */
 export function digestSchema() {
   return {
-    type: 'object', additionalProperties: false, required: ['slides', 'mindmap'],
+    type: 'object', additionalProperties: false, required: ['mindmap'],
     properties: {
-      slides: {
-        type: 'array',
-        items: { type: 'object', additionalProperties: false, required: ['kind', 'title', 'points', 'note'], properties: { kind: { type: 'string', enum: [...SLIDE_KINDS] }, title: str, points: { type: 'array', items: str }, note: str } },
-      },
       mindmap: { type: 'object', additionalProperties: false, required: ['center', 'branches'], properties: { center: str, branches: { type: 'array', items: node(1) } } },
     },
   };
 }
 
-/** The prompt for the mind map. The answer still has a slides field (kept empty since crew slides were removed in 6z.20). */
+/** The prompt for the mind map. */
 export function digestPrompt(p: { title: string; docNo: string | null; kind: string; summary: string | null; keyAction: string | null }) {
   return `You prepare field material for NESR slickline crews from the attached document: "${p.title}"${p.docNo ? ` (${p.docNo})` : ''}, a ${p.kind}.
 Use only what the document says. Keep its numbers, limits, pressures, sizes and names exactly. Never add steps, values or advice it doesn't contain. Plain, short English that a crew reads on a screen at the wellsite.
 
-1. slides: [] (always empty).
-2. mindmap: the whole document on one screen. It is consulted during the job instead of reading the document again, and the AI Agent answers questions from it, so every limit, value, step and responsibility in the document must appear in it.
+mindmap: the whole document on one screen. It is consulted during the job instead of reading the document again, and the AI Agent answers questions from it, so every limit, value, step and responsibility in the document must appear in it.
    - center: the subject in up to 6 words.
    - branches: 4 to 8 main topics in the document's order (for a procedure: preparation, equipment, steps by phase, checks and limits, stop-work conditions, after the job, responsibilities, as the document has them). Put every stop-work condition together in one branch and give that branch kind "stop".
    - each branch: up to 6 children of up to 10 words (what to do or check); a child may have up to 4 children of its own that are short exact values, at most 5 words each (e.g. "2.72 in OD", "max 150 ft/min", "> 200 lb over-pull").

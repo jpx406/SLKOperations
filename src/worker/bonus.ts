@@ -216,7 +216,7 @@ bonus.post('/statements', async (c) => {
   const byPerson = new Map<string, typeof results>();
   for (const r of results) byPerson.set(r.employee_id, [...(byPerson.get(r.employee_id) ?? []), r]);
   let sent = 0;
-  const noEmail: string[] = [];
+  const noEmail: string[] = [], failed: string[] = [];
   const at = new Date().toISOString();
   for (const lines of byPerson.values()) {
     const p = lines[0];
@@ -224,10 +224,11 @@ bonus.post('/statements', async (c) => {
     if (!c.env.EMAIL) break;
     const total = lines.reduce((a, l) => a + l.amount_cents, 0);
     const text = [`Dear ${p.full_name},`, '', 'Your approved bonus for the selected period:', '', ...lines.map((l) => `${l.start_date ?? '—'} · ticket ${l.ticket_no ?? '—'} · ${money(l.amount_cents, l.currency)}`), '', `Total: ${money(total, p.currency)}`, '', 'Questions go to your SDM.'].join('\n');
-    await sendEmail(c.env, { to: p.contact_email, subject: 'Your bonus statement', text });
+    // one address the mail service refuses must not stop everyone after it
+    try { await sendEmail(c.env, { to: p.contact_email, subject: 'Your bonus statement', text }); } catch (e) { console.error('bonus statement', e); failed.push(p.full_name); continue; }
     await c.env.DB.prepare('UPDATE job_bonus_lines SET statement_sent_at = ? WHERE id IN (SELECT value FROM json_each(?))').bind(at, JSON.stringify(lines.map((l) => l.id))).run();
     sent++;
   }
-  await audit(c.env, user, 'send', 'statements', `Bonus statements: ${sent} sent, ${noEmail.length} without an email${c.env.EMAIL ? '' : ' (email sending not set up)'}`).run();
-  return c.json({ sent, noEmail, people: byPerson.size, mailer: !!c.env.EMAIL });
+  await audit(c.env, user, 'send', 'statements', `Bonus statements: ${sent} sent, ${noEmail.length} without an email${failed.length ? `, ${failed.length} failed` : ''}${c.env.EMAIL ? '' : ' (email sending not set up)'}`).run();
+  return c.json({ sent, noEmail, failed, people: byPerson.size, mailer: !!c.env.EMAIL });
 });

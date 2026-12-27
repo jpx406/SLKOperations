@@ -122,3 +122,26 @@ export const wgRun = (t: TestApp, r: { wg_id: string; job_date: string; drum_no:
 
 /** YYYY-MM-DD, n days from today (UTC). */
 export const daysFromNow = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
+
+/**
+ * The app as `t`, where `first` runs once right before the first write that matches `sql`: someone else's change landing
+ * between the moment a route reads a record and the moment it saves it.
+ */
+export function racing(t: TestApp, sql: RegExp, first: () => Promise<unknown>): TestApp {
+  let done = false;
+  const once = async () => { if (!done) { done = true; await first(); } };
+  // the matching statement is handed out wrapped: run() alone, or as part of a batch
+  const real = new Map<unknown, D1PreparedStatement>();
+  const DB = new Proxy(t.env.DB, {
+    get(db, k) {
+      if (k === 'batch') return async (list: D1PreparedStatement[]) => { if (list.some((s) => real.has(s))) await once(); return db.batch(list.map((s) => real.get(s) ?? s)); };
+      if (k !== 'prepare') { const v = Reflect.get(db, k); return typeof v === 'function' ? v.bind(db) : v; }
+      return (q: string) => {
+        const stmt = db.prepare(q);
+        if (!sql.test(q)) return stmt;
+        return { bind: (...a: unknown[]) => { const bound = stmt.bind(...a); const w = { run: async () => { await once(); return bound.run(); } }; real.set(w, bound); return w; } };
+      };
+    },
+  });
+  return { ...t, env: { ...t.env, DB } };
+}
