@@ -7,7 +7,7 @@ import { ensureAccountColor } from './accounts';
 import { completionBlock } from './forms';
 import { FAILURE_FOLLOW_UP, STAGE_FIELDS, canEditStage } from '../shared/stages';
 import { parseToolstring, toolTotals } from '../shared/toolstring';
-import type { Job } from '../shared/types';
+import { JOBS_LIMIT, type Job } from '../shared/types';
 import type { AppBindings, AuthedUser, Env } from './env';
 import { logRow } from './lib';
 import { logEvents } from './jobLogs';
@@ -187,6 +187,7 @@ function constraintMessage(e: unknown): string | null {
   if (m.includes('julianday(rig_down_at) > julianday(rig_up_at)')) return 'Rig-down must be after rig-up';
   if (m.includes('failure_description IS NULL')) return 'Failure details need NPT hours or Failure = Yes first';
   if (m.includes('CHECK constraint failed')) return 'One of the values is not allowed';
+  console.error('job save', e); // the person sees a general message, the log keeps the cause
   return null;
 }
 
@@ -208,7 +209,7 @@ jobs.get('/', async (c) => {
     const like = `%${q.replace(/[%_]/g, '')}%`;
     binds.push(like, like, like, like, like);
   }
-  const { results } = await c.env.DB.prepare(`SELECT ${boardColumns()}, ${METRICS} FROM jobs j JOIN job_metrics m ON m.job_id = j.id LEFT JOIN job_extras x ON x.job_id = j.id WHERE ${where.join(' AND ')} ORDER BY coalesce(j.start_date, '9999') DESC, j.created_at DESC LIMIT 500`)
+  const { results } = await c.env.DB.prepare(`SELECT ${boardColumns()}, ${METRICS} FROM jobs j JOIN job_metrics m ON m.job_id = j.id LEFT JOIN job_extras x ON x.job_id = j.id WHERE ${where.join(' AND ')} ORDER BY coalesce(j.start_date, '9999') DESC, j.created_at DESC LIMIT ${JOBS_LIMIT}`)
     .bind(...binds).all();
   return c.json(results.map(toJob));
 });

@@ -190,8 +190,8 @@ export function FaceIdOffer({ username }: { username: string }) {
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-accent/40 bg-surface px-4 py-3 print:hidden">
         <Fingerprint aria-hidden className="size-6 shrink-0 text-accent-text" />
-        <p className="min-w-0 flex-1 text-sm"><span className="font-semibold">Sign in faster next time.</span> Use Face ID, Touch ID, a fingerprint or Windows Hello on this device instead of your password. You can also sign a laptop in by scanning a QR code with your phone.</p>
-        <span className="flex gap-2">
+        <p className="min-w-0 flex-[1_1_16rem] text-sm"><span className="font-semibold">Sign in faster next time.</span> Use Face ID, Touch ID, a fingerprint or Windows Hello on this device instead of your password. You can also sign a laptop in by scanning a QR code with your phone.</p>
+        <span className="flex flex-wrap gap-2">
           <Button size="sm" variant="primary" onClick={() => setOpen(true)}><Fingerprint aria-hidden className="size-4" />Set up now</Button>
           <Button size="sm" variant="ghost" onClick={() => later(false)}>Not now</Button>
           <Button size="sm" variant="ghost" onClick={() => later(true)}>Don’t ask again</Button>

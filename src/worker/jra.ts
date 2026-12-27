@@ -3,7 +3,7 @@ import { DEFAULT_TEMPLATE, approvalLevel, cleanAnswers, jraReasons, progress, ri
 import { jraPdf } from '../shared/jraPdf';
 import { ROLE_LABEL } from '../shared/roles';
 import type { AppBindings, AuthedUser, Env } from './env';
-import { logRow } from './lib';
+import { changeAndLog, logRow } from './lib';
 import { getJob } from './jobs';
 import { storeAttachment } from './attachments';
 import { signStatement } from './signatures';
@@ -80,10 +80,12 @@ jra.put('/:jobId', async (c) => {
   const score = riskScore(t.t, a);
   const level = approvalLevel(t.t, score);
   const at = new Date().toISOString();
-  await c.env.DB.prepare(
+  // the draft check above can be overtaken by a send: the save itself only touches a draft
+  const saved = await c.env.DB.prepare(
     `INSERT INTO jras (id, job_id, template_id, answers, risk_score, approval_level, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-     ON CONFLICT (job_id) DO UPDATE SET answers = ?4, risk_score = ?5, approval_level = ?6, updated_at = ?7`,
+     ON CONFLICT (job_id) DO UPDATE SET answers = ?4, risk_score = ?5, approval_level = ?6, updated_at = ?7 WHERE jras.status = 'draft'`,
   ).bind(row?.id ?? crypto.randomUUID(), job.id, t.id, JSON.stringify(a), score, level, at).run();
+  if (!saved.meta.changes) return c.json({ error: 'The JRA was sent while you were changing it. Ask the approver to reject it to make changes.' }, 409);
   return c.json({ ok: true, risk_score: score, approval_level: level, progress: progress(t.t, a) });
 });
 
@@ -116,10 +118,10 @@ jra.post('/:jobId/send', async (c) => {
   if (!eligible.some((u) => u.username.toLowerCase() === approver.toLowerCase())) return c.json({ error: `Pick someone who approves “${level}” JRAs (Users & Roles → Approvals)` }, 400);
   if (approver.toLowerCase() === user.username.toLowerCase()) return c.json({ error: 'Send it to someone else: the person who sends a JRA does not approve it' }, 400);
   const at = new Date().toISOString();
-  await c.env.DB.batch([
-    c.env.DB.prepare(`UPDATE jras SET status = 'sent', sent_to = ?, sent_at = ?, sent_by = ?, updated_at = ? WHERE id = ?`).bind(approver, at, user.username, at, row.id),
-    audit(c.env, user, 'send', row.id, `JRA for ticket ${job.ticket_no ?? '—'} (score ${row.risk_score}, ${row.approval_level}) sent to ${approver}`),
-  ]);
+  // only the answers checked above are sent: a save in between has another score, maybe another approver
+  const sent = await changeAndLog(c.env, c.env.DB.prepare(`UPDATE jras SET status = 'sent', sent_to = ?, sent_at = ?, sent_by = ?, updated_at = ? WHERE id = ? AND status = 'draft' AND answers = ?`).bind(approver, at, user.username, at, row.id, row.answers),
+    { username: user.username, action: 'send', entityType: 'jra', entityId: row.id, summary: `JRA for ticket ${job.ticket_no ?? '—'} (score ${row.risk_score}, ${row.approval_level}) sent to ${approver}` });
+  if (!sent) return c.json({ error: 'The JRA changed just now. Check the answers and send it again.' }, 409);
   return c.json({ ok: true });
 });
 

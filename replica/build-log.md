@@ -2340,3 +2340,18 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - **Audit:** the request, the approval or refusal, and on the copy "made again (approved by …, asked by …: reason)".
 
 **Verified:** `npm run check` (715 Node, 72 Worker tests; `tests/worker/companyCopies.test.ts`: first copy, refused remake, request, duplicate request, editor can't approve, admin approves and the draft is remade in place, refusal, published copy remade as a new draft revision). Not checked in the browser.
+
+## 6z.97 AI prompts and requests checked against Opus 5.6; approvals can't be overtaken by a late save
+
+- **Owner's request:** audit all prompts and the app with Opus 5.6, improve the code, give the recommendations, and let the owner check before deployment.
+- **Fixed answers** (`askJson` in `src/worker/ai.ts`): form templates, exam import, document analysis, mind map, lesson draft and lesson arrangement all ask for a fixed JSON shape in one place, with one usage row. A refused or cut answer is never read as a finished one, and an answer that didn't match the shape (`schema_enforcement_failed`, new in the 5.6 models) is asked for once more, with both counted.
+- **Form templates assistant:** it forced a tool call, which Opus 5.5, Sonnet 5.5 and the 5.6 models refuse. It now uses the fixed answer. When it edits a JRA, the points per answer, MOC and approver triggers, points per exemption, printed title and source file come back from the draft instead of being lost.
+- **AI Agent:** the last of its 8 turns answers from what it found (before, it could stop with an empty answer); lookups asked for together run together; the conversation and the help guide are cached, so repeats cost less; cut lists say so; tools have fuller descriptions. The prompt, the tool and the page no longer say revenue must be unlocked with a password (removed in 6m). When a question fails, it goes back in the box.
+- **Models and prices:** Opus 5.6 and Sonnet 5.6 can be picked in Administration → AI Agent. The default and the saved choice stay as they are. Opus 5.6 needs an Anthropic account that keeps data for 30 days, and the page says so. Sonnet 5.5 cache reads cost 0.10, not 0.20; Haiku 5.5 is priced higher over 100,000 tokens.
+- **Long Office files:** 150,000 characters are read instead of 60,000, and the AI and the mind map's source line say when a file was cut.
+- **Approvals:** a JRA save that lands after the JRA was sent changes nothing, and Send only sends the answers it checked. A diagram changed while the SDM approves or a colleague verifies it is refused, and no approved PDF is filed for it. The change and its audit row are written together (`changeAndLog`).
+- **Bonus statements:** one address the mail service refuses no longer stops the rest; the page names who was missed.
+- **Job board:** says when it shows only the latest 500 jobs. Failed job saves leave their cause in the Worker log.
+- **Face ID offer** on a phone: its text no longer shrinks to one word per line.
+
+**Verified:** `npm run check` (722 Node, 79 Worker tests; new: `tests/worker/diagrams.test.ts`, `tests/worker/formsAi.test.ts` against a stand-in for the Claude API) and the Vite build; AI Agent and Job board in the browser at 1440 px and 390 px with AI answers simulated: no console errors, no sideways scroll. Not run against the real Claude API, and the bonus notice was not checked in the browser. Not deployed.

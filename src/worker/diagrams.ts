@@ -8,7 +8,7 @@ import { canEditStage } from '../shared/stages';
 import type { Job } from '../shared/types';
 import { storeAttachment } from './attachments';
 import type { AppBindings, AuthedUser, Env } from './env';
-import { logRow } from './lib';
+import { changeAndLog, logRow } from './lib';
 import { getJob } from './jobs';
 import { loadRules } from './rules';
 
@@ -271,6 +271,8 @@ async function makePdf(env: Env, user: AuthedUser, job: Job, d: DiagramRow, styl
 /** The PDF layout the person picked: ?style=sheet (engineering sheet, the default) or ?style=data (data sheet). */
 const styleOf = (c: Context<AppBindings>): SheetStyle => (c.req.query('style') === 'data' ? 'data' : 'sheet');
 
+const CHANGED = 'The diagram was changed just now. Look at it again first.';
+
 diagrams.post('/:jobId/:kind/:run/:action', async (c) => {
   const ctx = await context(c);
   if ('error' in ctx) return ctx.error;
@@ -308,10 +310,9 @@ diagrams.post('/:jobId/:kind/:run/:action', async (c) => {
     if (!(JSON.parse(cur.items) as Row[]).length) return c.json({ error: 'The diagram has no parts' }, 409);
     if (user.role !== 'admin' && [cur.updated_by, cur.sent_by].some((u) => same(u, user.username))) return c.json({ error: 'Someone other than whoever prepared the diagram verifies it' }, 409);
     if (cur.verified_by) return c.json({ ok: true });
-    await c.env.DB.batch([
-      c.env.DB.prepare('UPDATE job_diagrams SET verified_by = ?, verified_at = ? WHERE id = ?').bind(user.username, at, cur.id),
-      audit(c.env, user, 'verify', job.id, `Verified the ${label(t.kind, t.run)} Rev ${cur.rev}`),
-    ]);
+    const done = await changeAndLog(c.env, c.env.DB.prepare('UPDATE job_diagrams SET verified_by = ?, verified_at = ? WHERE id = ? AND items = ?').bind(user.username, at, cur.id, cur.items),
+      { username: user.username, action: 'verify', entityType: 'job', entityId: job.id, summary: `Verified the ${label(t.kind, t.run)} Rev ${cur.rev}` });
+    if (!done) return c.json({ error: CHANGED }, 409);
     return c.json({ ok: true });
   }
   if (action === 'review') {
@@ -319,12 +320,15 @@ diagrams.post('/:jobId/:kind/:run/:action', async (c) => {
     if (!(JSON.parse(cur.items) as Row[]).length) return c.json({ error: 'The diagram has no parts' }, 409);
     if (cur.status === 'reviewed') return c.json({ ok: true });
     const done: DiagramRow = { ...cur, status: 'reviewed', reviewed_by: user.username, reviewed_at: at, sent_by: cur.sent_by ?? cur.updated_by, sent_at: cur.sent_at ?? cur.updated_at };
-    const pdf = await makePdf(c.env, user, job, done, styleOf(c));
-    await c.env.DB.batch([
-      c.env.DB.prepare(`UPDATE job_diagrams SET status = 'reviewed', reviewed_by = ?, reviewed_at = ?, sent_by = ?, sent_at = ?, pdf_rev = ?, pdf_at = ?, pdf_by = ? WHERE id = ?`)
-        .bind(user.username, at, done.sent_by, done.sent_at, cur.rev, at, user.username, cur.id),
-      audit(c.env, user, 'approve', job.id, `Reviewed the ${label(t.kind, t.run)} Rev ${cur.rev}`),
-    ]);
+    // approved first, and only as it was read here: a change saved meanwhile needs its own review, and no approved PDF is filed for it
+    const ok = await changeAndLog(c.env, c.env.DB.prepare(`UPDATE job_diagrams SET status = 'reviewed', reviewed_by = ?, reviewed_at = ?, sent_by = ?, sent_at = ?, pdf_rev = ?, pdf_at = ?, pdf_by = ? WHERE id = ? AND rev = ? AND items = ?`)
+      .bind(user.username, at, done.sent_by, done.sent_at, cur.rev, at, user.username, cur.id, cur.rev, cur.items),
+      { username: user.username, action: 'approve', entityType: 'job', entityId: job.id, summary: `Reviewed the ${label(t.kind, t.run)} Rev ${cur.rev}` });
+    if (!ok) return c.json({ error: CHANGED }, 409);
+    const pdf = await makePdf(c.env, user, job, done, styleOf(c)).catch((e) => {
+      console.error('diagram pdf', e);
+      return { filed: null, fileError: 'the PDF could not be made. Open the PDF to make it again' };
+    });
     return c.json({ ok: true, pdf: pdf.filed, pdf_error: pdf.fileError });
   }
   if (action === 'reopen') {

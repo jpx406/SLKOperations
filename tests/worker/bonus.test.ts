@@ -111,4 +111,19 @@ describe('bonus distribution', () => {
     expect(r.status).toBe(400);
     expect(await rows(t, 'SELECT 1 FROM job_bonus_lines WHERE job_id = ?', id)).toHaveLength(0);
   });
+
+  it('one refused address does not stop the other statements', async () => {
+    const job = await completedJob('B-MAIL');
+    await run(t, `UPDATE employees SET contact_email = 'bad@test' WHERE id = ?`, e1);
+    await run(t, `UPDATE employees SET contact_email = 'good@test' WHERE id = ?`, e2);
+    for (const e of [e1, e2]) await run(t, `INSERT INTO job_bonus_lines (id, job_id, employee_id, crew_role, share_pct, amount_cents, currency, status) VALUES (?, ?, ?, 'slickline_operator', 50, 50000, 'USD', 'approved')`, crypto.randomUUID(), job, e);
+    const sent: string[] = [];
+    const EMAIL = { send: async (m: { to: string }) => { if (m.to === 'bad@test') throw new Error('refused'); sent.push(m.to); } };
+    const r = await call({ ...t, env: { ...t.env, EMAIL } as never }, 'POST', '/bonus/statements', { cookie: admin });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ sent: 1, failed: ['Sam Three'] });
+    expect(sent).toEqual(['good@test']);
+    expect(await rows(t, `SELECT employee_id FROM job_bonus_lines WHERE job_id = ? AND statement_sent_at IS NOT NULL`, job)).toEqual([{ employee_id: e2 }]);
+    expect(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'bonus' OR summary LIKE 'Bonus statements%'`)).toContainEqual({ summary: expect.stringContaining('1 failed') });
+  });
 });

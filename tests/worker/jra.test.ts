@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addJob, call, rows, signIn, startApp, type TestApp } from './helpers';
+import { addJob, call, racing, rows, run, signIn, startApp, type TestApp } from './helpers';
 
 // JRA (src/worker/jra.ts): answer, send to an eligible approver, and a second person decides.
 let t: TestApp;
@@ -94,5 +94,27 @@ describe('JRA approvals', () => {
     const r = await call(t, 'POST', `/jra/${job}/decide`, { cookie: om, body: { decision: 'rejected', note: 'Redo the permits' } });
     expect(r.status).toBe(200);
     expect(await rows(t, 'SELECT status, sent_to, decided_by FROM jras WHERE job_id = ?', job)).toEqual([{ status: 'draft', sent_to: null, decided_by: 'om1' }]);
+  });
+
+  it('a save that lands after the JRA was sent changes nothing', async () => {
+    const job = await addJob(t, { ticket_no: 'J-RACE1' });
+    await answerAll(sup, job);
+    const [before] = await rows<{ answers: string }>(t, 'SELECT answers FROM jras WHERE job_id = ?', job);
+    const late = racing(t, /INSERT INTO jras/, async () => expect((await call(t, 'POST', `/jra/${job}/send`, { cookie: sup, body: { to: 'sdmA' } })).status).toBe(200));
+    const r = await call(late, 'PUT', `/jra/${job}`, { cookie: sup, body: { answers: {} } });
+    expect(r.status).toBe(409);
+    expect(await rows(t, 'SELECT status, answers FROM jras WHERE job_id = ?', job)).toEqual([{ status: 'sent', answers: before.answers }]);
+  });
+
+  it('sends only the answers it checked', async () => {
+    const job = await addJob(t, { ticket_no: 'J-RACE2' });
+    await answerAll(sup, job);
+    const late = racing(t, /UPDATE jras SET status = 'sent'/, () => run(t, `UPDATE jras SET answers = '{}' WHERE job_id = ?`, job));
+    const r = await call(late, 'POST', `/jra/${job}/send`, { cookie: sup, body: { to: 'sdmA' } });
+    expect(r.status).toBe(409);
+    const [row] = await rows<{ id: string; status: string }>(t, 'SELECT id, status FROM jras WHERE job_id = ?', job);
+    expect(row.status).toBe('draft');
+    expect(await rows(t, `SELECT id FROM audit_log WHERE entity_id = ? AND action = 'send'`, row.id)).toEqual([]);
+    expect((await call(t, 'PUT', `/jra/${job}`, { cookie: sup, body: { answers: {} } })).status).toBe(200);
   });
 });

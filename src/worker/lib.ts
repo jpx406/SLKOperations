@@ -8,6 +8,19 @@ export const logRow = (env: Env, username: string, action: string, entityType: s
   env.DB.prepare('INSERT INTO audit_log (id, username, action, entity_type, entity_id, summary) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(crypto.randomUUID(), username, action, entityType, entityId ?? null, summary.slice(0, 1000));
 
+/**
+ * A guarded change and its audit row, together: the row is written only when the change found its record still as
+ * expected (its WHERE says how). False when nothing changed, because someone else was first.
+ */
+export async function changeAndLog(env: Env, change: D1PreparedStatement, log: { username: string; action: string; entityType: string; entityId: string; summary: string }): Promise<boolean> {
+  const [done] = await env.DB.batch([
+    change,
+    env.DB.prepare('INSERT INTO audit_log (id, username, action, entity_type, entity_id, summary) SELECT ?, ?, ?, ?, ?, ? WHERE changes() > 0')
+      .bind(crypto.randomUUID(), log.username, log.action, log.entityType, log.entityId, log.summary.slice(0, 1000)),
+  ]);
+  return (done.meta.changes ?? 0) > 0;
+}
+
 /** Sends one e-mail from the app's address. False when the mail binding isn't set up (nothing is sent). */
 export async function sendEmail(env: Env, m: { to: string; subject: string; text: string; html?: string }): Promise<boolean> {
   if (!env.EMAIL) return false;
