@@ -15,7 +15,7 @@ interface Status { enabled: boolean; configured: boolean; model?: string; sentTo
 interface Msg { role: 'user' | 'assistant'; content: string; note?: string | null; tools?: { name: string; ok: boolean }[] }
 const TOOL_LABEL: Record<string, string> = {
   job_statistics: 'Statistics', find_jobs: 'Jobs', get_job: 'Job', failure_roster: 'Incidents Dashboard', eight_min_facts: 'Q-Incidents',
-  attendance_month: 'Attendance', reconciliation_findings: 'Reconciliation', sales_revenue: 'Sales',
+  attendance_month: 'Attendance', reconciliation_findings: 'Reconciliation', sales_revenue: 'Sales', find_documents: 'Knowledge Hub', document_mindmap: 'Knowledge Hub',
 };
 
 export function AiAgent() {
@@ -30,7 +30,8 @@ export function AiAgent() {
   const ask = useMutation({
     mutationFn: (history: Msg[]) => api<{ reply: string; note: string | null; tools: { name: string; ok: boolean }[] }>('/ai/chat', { method: 'POST', json: { messages: history.map(({ role, content }) => ({ role, content })) } }),
     onSuccess: (r) => setMsgs((m) => [...m, { role: 'assistant', content: r.reply, note: r.note, tools: r.tools }]),
-    onError: (e) => { setError((e as ApiError).message); setMsgs((m) => m.slice(0, -1)); },
+    // the question goes back in the box, so it can be sent again without typing it
+    onError: (e, history) => { setError((e as ApiError).message); setMsgs((m) => m.slice(0, -1)); setDraft((x) => x || (history.at(-1)?.content ?? '')); },
     onSettled: () => qc.invalidateQueries({ queryKey: ['ai-status'] }),
   });
   const send = (text: string) => {
@@ -50,7 +51,7 @@ export function AiAgent() {
       {!me?.menus.ai_agent?.view ? <Banner tone="info">Your access doesn’t include the AI Agent.</Banner> : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <Card className="flex min-h-[28rem] flex-col">
-            <p className="mb-3 text-sm text-text-muted">Ask about jobs, NPT, failures, attendance, reconciliation or revenue. Answers come only from pages you can open; the agent can’t change anything.</p>
+            <p className="mb-3 text-sm text-text-muted">Ask about jobs, NPT, failures, attendance, reconciliation, revenue, or the procedures and lessons in the Knowledge Hub. Answers come only from pages you can open; the agent can’t change anything.</p>
             {blocked && <div className="mb-3"><Banner tone="warning">{blocked}</Banner></div>}
             {error && <div className="mb-3"><Banner tone="danger">{error}</Banner></div>}
             <div role="log" aria-live="polite" aria-label="Conversation" className="flex-1 space-y-3 overflow-y-auto">
@@ -92,7 +93,6 @@ export function AiAgent() {
                 <h2 className="label-caps mb-2 text-text-muted">What it can read for you</h2>
                 {s.tools.length ? <ul className="flex flex-wrap gap-1.5 text-xs">{[...new Set(s.tools.map((t) => TOOL_LABEL[t] ?? t))].map((l) => <li key={l} className="rounded-sm bg-surface-3 px-2 py-0.5">{l}</li>)}</ul>
                   : <p className="text-sm text-text-muted">None of your tabs have data the agent can read.</p>}
-                <p className="mt-2 text-xs text-text-subtle">Revenue needs the Sales or Bonus page unlocked with your password first.</p>
               </Card>
             )}
             {isAdmin && <AiAdmin />}
@@ -103,7 +103,7 @@ export function AiAgent() {
   );
 }
 
-interface AdminData { settings: AiSettings; models: { id: string; label: string; inUsd: number; outUsd: number }[]; configured: boolean; month: { feature: string; messages: number; micro: number }[]; people: { username: string; full_name: string; messages: number; micro: number; last_at: string }[] }
+interface AdminData { settings: AiSettings; models: { id: string; label: string; inUsd: number; outUsd: number; note?: string }[]; configured: boolean; month: { feature: string; messages: number; micro: number }[]; people: { username: string; full_name: string; messages: number; micro: number; last_at: string }[] }
 const usd = (micro: number) => `$${(micro / 1e6).toFixed(2)}`;
 
 function AiAdmin() {
@@ -126,7 +126,7 @@ function AiAdmin() {
       {save.error && <div className="mb-3"><Banner tone="danger">{(save.error as ApiError).message}</Banner></div>}
       <div className="space-y-3">
         <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />AI Agent on</label>
-        <Field id="ai-model" label="Model">
+        <Field id="ai-model" label="Model" hint={q.data.models.find((m) => m.id === form.model)?.note}>
           <Select id="ai-model" className={inputClass} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value as AiSettings['model'] })}>
             {q.data.models.map((m) => <option key={m.id} value={m.id}>{m.label} (${m.inUsd} / ${m.outUsd} per M tokens)</option>)}
           </Select>

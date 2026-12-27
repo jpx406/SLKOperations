@@ -61,6 +61,56 @@ export const serviceError = (e: unknown) => {
   return e.status === 429 || e.status === 529 ? 'The AI service is busy. Try again in a minute.' : 'The AI service returned an error. Try again, or tell an admin if it keeps happening.';
 };
 
+/** What one request to the app used, added up over its AI calls for the single usage row. */
+class AiUse {
+  micro = 0; inTok = 0; outTok = 0;
+  constructor(private env: Env, private username: string, private feature: 'agent' | 'assistant' | 'document', private model: string) {}
+  add(u: Anthropic.Beta.BetaUsage) {
+    this.micro += costMicroUsd(u, this.model);
+    this.inTok += u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    this.outTok += u.output_tokens;
+  }
+  record() { return aiUsageRow(this.env, this.username, this.feature, this.model, this.inTok, this.outTok, this.micro).run(); }
+}
+
+const textOf = (content: Anthropic.Beta.BetaContentBlock[]) => content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text);
+
+export type JsonAnswer = { ok: true; data: unknown } | { ok: false; why: 'refusal' | 'max_tokens' | 'unreadable' } | { ok: false; why: 'service'; message: string };
+
+/**
+ * One question answered as JSON in a fixed shape (structured outputs), with its cost in the usage log. Every object in
+ * the schema needs `additionalProperties: false` and all its keys required; "" or [] stand for "nothing".
+ * The 5.6 models can stop without matching the shape: that answer is thrown away and asked for once more.
+ */
+export async function askJson(env: Env, username: string, q: {
+  feature: 'agent' | 'document'; model: string; effort: 'low' | 'medium'; maxTokens: number;
+  schema: Record<string, unknown>; system?: string; content: string | Anthropic.Beta.BetaContentBlockParam[];
+}): Promise<JsonAnswer> {
+  const use = new AiUse(env, username, q.feature, q.model);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await client(env).beta.messages.create({
+        model: q.model, max_tokens: q.maxTokens, ...(q.system ? { system: q.system } : {}),
+        output_config: { effort: q.effort, format: { type: 'json_schema', schema: q.schema } },
+        messages: [{ role: 'user', content: q.content }], ...fallbackFor(q.model),
+      });
+      use.add(res.usage);
+      const stop = res.stop_reason as string | null; // the SDK's list doesn't have schema_enforcement_failed yet
+      if (stop === 'schema_enforcement_failed') continue;
+      if (stop === 'refusal') return { ok: false, why: 'refusal' };
+      if (stop === 'max_tokens' || stop === 'model_context_window_exceeded') return { ok: false, why: 'max_tokens' };
+      try { return { ok: true, data: JSON.parse(textOf(res.content).at(-1) ?? '') }; } catch { return { ok: false, why: 'unreadable' }; }
+    }
+    return { ok: false, why: 'unreadable' };
+  } catch (e) {
+    const message = serviceError(e);
+    if (!message) throw e;
+    return { ok: false, why: 'service', message };
+  } finally {
+    await use.record();
+  }
+}
+
 /** Help assistant (S23): answers how-to questions from the in-app guide. No tools, no data. */
 export async function assistantChat(c: Context<AppBindings>) {
   const user = c.get('user');
@@ -71,17 +121,17 @@ export async function assistantChat(c: Context<AppBindings>) {
   if (blocked) return c.json({ error: blocked.replace('The AI Agent is switched off', 'The help assistant is switched off') }, 429);
   const history = readHistory(await c.req.json<ChatIn>().catch(() => ({} as ChatIn)));
   if (!history) return c.json({ error: 'Ask a question' }, 400);
-  let micro = 0, inTok = 0, outTok = 0;
+  const use = new AiUse(c.env, user.username, 'assistant', s.model);
   let reply = '', note: string | null = null;
   try {
     const res = await client(c.env).beta.messages.create({
       model: s.model, max_tokens: 4000, output_config: { effort: 'low' },
-      system: assistantPrompt(helpFor(user.menus, user.role === 'admin')), messages: history, ...fallbackFor(s.model),
+      // the guide is long and the same for everyone with the same tabs: cached, so follow-up questions read it at the low price
+      system: [{ type: 'text', text: assistantPrompt(helpFor(user.menus, user.role === 'admin')), cache_control: { type: 'ephemeral' } }],
+      messages: history, ...fallbackFor(s.model),
     });
-    micro = costMicroUsd(res.usage, s.model);
-    inTok = res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-    outTok = res.usage.output_tokens;
-    reply = res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
+    use.add(res.usage);
+    reply = textOf(res.content).join('\n').trim();
     if (res.stop_reason === 'refusal') note = 'The assistant declined to answer this. Try asking it another way.';
     if (res.stop_reason === 'max_tokens') note = 'The answer was cut short.';
   } catch (e) {
@@ -89,17 +139,35 @@ export async function assistantChat(c: Context<AppBindings>) {
     if (!msg) throw e;
     return c.json({ error: msg }, 502);
   } finally {
-    await aiUsageRow(c.env, user.username, 'assistant', s.model, inTok, outTok, micro).run();
+    await use.record();
   }
   return c.json({ reply, note, sentToday: u.sentToday + 1, dailyLimit: s.messages_per_user_day });
 }
 
 interface ChatIn { messages?: { role?: string; content?: unknown }[] }
 
-const EXAM_PROMPT = `You convert exam content pasted from Microsoft Forms (or any quiz text) into strict JSON.
-Return ONLY a JSON object, no markdown fences, no commentary, shaped exactly:
-{"title": string, "questions": [{"q": string, "opts": [string,...], "correct": [zero-based indices of correct options], "multi": boolean, "pts": number}]}
-Rules: Questions commonly start with a leading number ("1.", "1)", "1 ") — strip that numbering from "q". Options are commonly lettered A), B), C), D), E) — strip the letter/punctuation from each option's text. The correct answer(s) are marked with an asterisk (*), which may appear right before the letter (e.g. "*B)"), right after it, or anywhere in that option's line — treat any option whose line contains "*" as correct, and strip the "*" out of the stored option text. Also recognize other clear markers (checkmark, "Correct answer:", "(correct)") when no asterisk is present. If nothing is marked, use an empty correct array for that question. Default pts 1. multi=true whenever more than one option is marked correct, or the question says to select all that apply.`;
+const EXAM_PROMPT = `You turn exam content pasted from Microsoft Forms, or any quiz text, into questions for the Competency system.
+
+- title: the exam's title if the text has one, else "".
+- q: the question without its leading number ("1.", "1)", "1 ").
+- opts: the options in order, without their letter and punctuation (A), B., c) and so on).
+- correct: the positions of the correct options, counted from 0. An asterisk anywhere on an option's line marks it correct; leave the asterisk out of the option's text. Without asterisks, use other clear marks (a checkmark, "Correct answer:", "(correct)"). If nothing is marked, leave it empty: the person sets it by hand, so don't answer the question yourself.
+- multi: true when more than one option is correct, or the question says to select all that apply.
+- pts: the points the text gives, else 1.`;
+
+const EXAM_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['title', 'questions'],
+  properties: {
+    title: { type: 'string' },
+    questions: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['q', 'opts', 'correct', 'multi', 'pts'],
+        properties: { q: { type: 'string' }, opts: { type: 'array', items: { type: 'string' } }, correct: { type: 'array', items: { type: 'integer' } }, multi: { type: 'boolean' }, pts: { type: 'number' } },
+      },
+    },
+  },
+};
 
 /** Competency exam import: pasted quiz text in, questions out. Uses the app's key, budget and usage log. */
 export async function examImport(c: Context<AppBindings>) {
@@ -113,30 +181,12 @@ export async function examImport(c: Context<AppBindings>) {
   const { text } = await c.req.json<{ text?: unknown }>().catch(() => ({} as { text?: unknown }));
   if (typeof text !== 'string' || !text.trim()) return c.json({ error: 'Paste the exam questions first' }, 400);
   if (text.length > 60_000) return c.json({ error: 'That is too long to import at once. Split it into parts.' }, 413);
-  let micro = 0, inTok = 0, outTok = 0;
-  try {
-    const res = await client(c.env).beta.messages.create({
-      model: s.model, max_tokens: 16000, output_config: { effort: 'low' },
-      system: EXAM_PROMPT, messages: [{ role: 'user', content: `CONTENT:\n${text}` }], ...fallbackFor(s.model),
-    });
-    micro = costMicroUsd(res.usage, s.model);
-    inTok = res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-    outTok = res.usage.output_tokens;
-    const out = res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('\n')
-      .replace(/```json|```/g, '').trim();
-    try {
-      const parsed = JSON.parse(out) as { title?: unknown; questions?: unknown };
-      return c.json({ title: typeof parsed.title === 'string' ? parsed.title : '', questions: Array.isArray(parsed.questions) ? parsed.questions : [] });
-    } catch {
-      return c.json({ error: res.stop_reason === 'max_tokens' ? 'That exam is too long to read at once. Split it into parts.' : 'Could not read questions from that text. Try the simple format.' }, 422);
-    }
-  } catch (e) {
-    const msg = serviceError(e);
-    if (!msg) throw e;
-    return c.json({ error: msg }, 502);
-  } finally {
-    await aiUsageRow(c.env, user.username, 'document', s.model, inTok, outTok, micro).run();
+  const r = await askJson(c.env, user.username, { feature: 'document', model: s.model, effort: 'low', maxTokens: 16000, schema: EXAM_SCHEMA, system: EXAM_PROMPT, content: text });
+  if (!r.ok) {
+    return c.json({ error: r.why === 'service' ? r.message : r.why === 'max_tokens' ? 'That exam is too long to read at once. Split it into parts.' : r.why === 'refusal' ? 'The AI declined to read that text. Use the simple format instead.' : 'Could not read questions from that text. Try the simple format.' }, r.why === 'service' ? 502 : 422);
   }
+  const out = (r.data ?? {}) as { title?: unknown; questions?: unknown };
+  return c.json({ title: typeof out.title === 'string' ? out.title : '', questions: Array.isArray(out.questions) ? out.questions : [] });
 }
 
 export async function aiChat(c: Context<AppBindings>, self: Fetcher) {
@@ -154,20 +204,18 @@ export async function aiChat(c: Context<AppBindings>, self: Fetcher) {
   const allowed = toolsFor(user.menus);
   const tools: Anthropic.Beta.BetaTool[] = allowed.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
   const system = systemPrompt({
-    fullName: user.fullName, role: roleLabel(user.role), countries: user.countries, tools: allowed.map((t) => t.name),
-    today: riyadhDay(),
+    fullName: user.fullName, role: roleLabel(user.role), countries: user.countries, today: riyadhDay(),
   });
   const api = client(c.env);
   const messages: Anthropic.Beta.BetaMessageParam[] = history;
   const used: { name: string; input: unknown; ok: boolean }[] = [];
-  let micro = 0, inTok = 0, outTok = 0;
+  const use = new AiUse(c.env, user.username, 'agent', s.model);
   let reply = '';
   let note: string | null = null;
 
-  const record = () => aiUsageRow(c.env, user.username, 'agent', s.model, inTok, outTok, micro).run();
-
   try {
     for (let turn = 0; turn < MAX_TURNS; turn++) {
+      const last = turn === MAX_TURNS - 1;
       const res = await api.beta.messages.create({
         model: s.model,
         max_tokens: 8000,
@@ -175,41 +223,43 @@ export async function aiChat(c: Context<AppBindings>, self: Fetcher) {
         tools,
         messages,
         output_config: { effort: 'medium' },
+        // each turn repeats everything before it: cached, it costs a fraction from the second turn on
+        cache_control: { type: 'ephemeral' },
+        // the last turn has to answer from what was already looked up
+        ...(last && tools.length ? { tool_choice: { type: 'none' as const } } : {}),
         // a declined request is retried server-side on Anthropic's recommended model; Haiku has no fallback
         ...fallbackFor(s.model),
       });
-      micro += costMicroUsd(res.usage, s.model);
-      inTok += res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-      outTok += res.usage.output_tokens;
-      const text = res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
+      use.add(res.usage);
+      const text = textOf(res.content).join('\n').trim();
 
       if (res.stop_reason === 'refusal') { reply = text; note = 'The model declined to answer this. Try asking it another way.'; break; }
       if (res.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: res.content }); continue; }
       if (res.stop_reason !== 'tool_use') {
         reply = text;
         if (res.stop_reason === 'max_tokens') note = 'The answer was cut short. Ask a narrower question for the rest.';
+        else if (last) note = 'The agent reached its limit of lookups for one question. If something is missing, ask a narrower question.';
         break;
       }
 
       messages.push({ role: 'assistant', content: res.content });
-      const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
-      for (const b of res.content) {
-        if (b.type !== 'tool_use') continue;
+      // lookups asked for together only read, so they run together
+      const results = await Promise.all(res.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use').map(async (b) => {
         const input = (b.input && typeof b.input === 'object' ? b.input : {}) as Record<string, unknown>;
         const out = await runTool(b.name, input, allowed.map((t) => t.name), self);
-        used.push({ name: b.name, input, ok: !out.error });
-        results.push({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out.error ? { error: out.error } : out.result), ...(out.error ? { is_error: true } : {}) });
-      }
-      messages.push({ role: 'user', content: results });
-      if (turn === MAX_TURNS - 1) { reply = text; note = 'The agent stopped after several lookups. Ask a narrower question.'; }
+        return { b, input, out };
+      }));
+      used.push(...results.map(({ b, input, out }) => ({ name: b.name, input, ok: !out.error })));
+      messages.push({ role: 'user', content: results.map(({ b, out }): Anthropic.Beta.BetaToolResultBlockParam => (
+        { type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out.error ? { error: out.error } : out.result), ...(out.error ? { is_error: true } : {}) })) });
     }
   } catch (e) {
-    await record();
+    await use.record();
     const msg = serviceError(e);
     if (!msg) throw e;
     return c.json({ error: msg }, 502);
   }
-  await record();
+  await use.record();
   return c.json({ reply: reply || (note ? '' : 'No answer came back.'), note, tools: used, sentToday: u.sentToday + 1, dailyLimit: s.messages_per_user_day });
 }
 

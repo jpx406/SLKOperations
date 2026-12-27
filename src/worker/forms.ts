@@ -1,6 +1,5 @@
-import Anthropic from '@anthropic-ai/sdk';
 import { Hono, type Context } from 'hono';
-import { APPLIES_IF, TEMPLATE_SCHEMA, applies, checklistProgress, cleanTemplate, defaultPackage, docxLines, linesToTemplate, sheetLines, type FormTemplate, type JobFacts } from '../shared/forms';
+import { APPLIES_IF, TEMPLATE_SCHEMA, applies, checklistProgress, cleanTemplate, defaultPackage, docxLines, linesToTemplate, sheetLines, templateFromAi, type FormTemplate, type JobFacts } from '../shared/forms';
 import { formPdf } from '../shared/formPdf';
 import { allowed } from '../shared/approvalRules';
 import { jraReasons } from '../shared/jra';
@@ -13,10 +12,10 @@ import type { Template } from '../shared/jra';
 import { parseJraForm } from '../shared/jraForm';
 import { canEditStage, hasFailure, type Stage } from '../shared/stages';
 import { readXlsx } from '../shared/xlsxRead';
-import { costMicroUsd, limitCheck } from '../shared/ai';
-import { client, fallbackFor, loadSettings, serviceError, spend } from './ai';
+import { limitCheck } from '../shared/ai';
+import { askJson, loadSettings, spend } from './ai';
 import type { AppBindings, AuthedUser, Env } from './env';
-import { aiUsageRow, logRow } from './lib';
+import { logRow } from './lib';
 import { getJob } from './jobs';
 
 // Administration → Form templates (owner request 2026-10-28): the JRA and the job checklists, each in a job stage.
@@ -198,7 +197,8 @@ A template has a name, a kind (jra or checklist), the job stage where it is fill
 - For a JRA, keep its risk points and approval levels when the document gives them; otherwise use risk points 1 to 5 by severity and the approval levels SDM (0), Operations Manager (20), Country Manager (35).
 - A job package (kind package) lists the documents filed after the job, one item per document (e.g. "Field ticket signed by the client"), with applies_if when a document is needed only on some jobs.
 - Pick the stage from the form's purpose: planning and approvals before mobilisation are design or preparation, on-site checks during the job are execution, sign-offs after the job are closure.
-Return the template with the save_template tool, and say in summary what the admin should check.`;
+- When a draft is given, change only what the admin asks for. Keep the id of every question that comes from the draft, and give a new question the id "".
+In summary, say what the admin should check.`;
 
 /** The AI assistant drafts or improves a template from the document's text and the admin's instructions. */
 forms.post('/ai', async (c) => {
@@ -212,36 +212,26 @@ forms.post('/ai', async (c) => {
   const lines = Array.isArray(b.lines) ? b.lines.filter((l): l is string => typeof l === 'string').slice(0, 1500) : [];
   const instructions = typeof b.instructions === 'string' ? b.instructions.trim().slice(0, 4000) : '';
   if (!lines.length && !instructions && !b.draft) return c.json({ error: 'Upload a file or tell the assistant what the form should cover' }, 400);
+  const draftText = b.draft ? JSON.stringify(b.draft) : '';
+  if (draftText.length > 100_000) return c.json({ error: 'This template is too large for the assistant. Change it by hand.' }, 413);
+  const docText = lines.join('\n');
   const parts = [
-    lines.length && `The uploaded document, one line per paragraph or table row:\n<document>\n${lines.join('\n').slice(0, 120_000)}\n</document>`,
-    b.draft && `The template as it stands in the editor:\n<draft>\n${JSON.stringify(b.draft).slice(0, 60_000)}\n</draft>`,
+    lines.length && `The uploaded document, one line per paragraph or table row:\n<document>\n${docText.slice(0, 120_000)}\n</document>`,
+    b.draft && `The template as it stands in the editor:\n<draft>\n${draftText}\n</draft>`,
     `The admin's request: ${instructions || 'Build the template from the document.'}`,
   ].filter(Boolean).join('\n\n');
-  let micro = 0, inTok = 0, outTok = 0;
-  try {
-    const res = await client(c.env).beta.messages.create({
-      model: s.model, max_tokens: 16000, system: AI_SYSTEM, messages: [{ role: 'user', content: parts }],
-      tools: [{ name: 'save_template', description: 'Return the finished form template', input_schema: TEMPLATE_SCHEMA as unknown as Anthropic.Beta.BetaTool.InputSchema }],
-      tool_choice: { type: 'tool', name: 'save_template' }, ...fallbackFor(s.model),
-    });
-    micro = costMicroUsd(res.usage, s.model);
-    inTok = res.usage.input_tokens + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-    outTok = res.usage.output_tokens;
-    if (res.stop_reason === 'max_tokens') return c.json({ error: 'The form is too long for one go. Split the file, or ask for one section at a time.' }, 422);
-    if (res.stop_reason === 'refusal') return c.json({ error: 'The assistant declined this request. Rephrase it and try again.' }, 422);
-    const call = res.content.find((x): x is Anthropic.Beta.BetaToolUseBlock => x.type === 'tool_use');
-    if (!call) return c.json({ error: 'The assistant did not return a template. Try again.' }, 502);
-    const out = call.input as Record<string, unknown>;
-    const checked = cleanTemplate(out);
-    if ('error' in checked) return c.json({ error: `The assistant’s draft is incomplete (${checked.error}). Try again or adjust it by hand.` }, 422);
-    return c.json({ draft: checked.template, summary: typeof out.summary === 'string' ? out.summary : '' });
-  } catch (e) {
-    const msg = serviceError(e);
-    if (!msg) throw e;
-    return c.json({ error: msg }, 502);
-  } finally {
-    await aiUsageRow(c.env, user.username, 'agent', s.model, inTok, outTok, micro).run();
+  const r = await askJson(c.env, user.username, { feature: 'agent', model: s.model, effort: 'medium', maxTokens: 16000, schema: TEMPLATE_SCHEMA, system: AI_SYSTEM, content: parts });
+  if (!r.ok) {
+    if (r.why === 'service') return c.json({ error: r.message }, 502);
+    if (r.why === 'max_tokens') return c.json({ error: 'The form is too long for one go. Split the file, or ask for one section at a time.' }, 422);
+    if (r.why === 'refusal') return c.json({ error: 'The assistant declined this request. Rephrase it and try again.' }, 422);
+    return c.json({ error: 'The assistant did not return a template. Try again.' }, 502);
   }
+  const checked = cleanTemplate(templateFromAi(r.data, b.draft));
+  if ('error' in checked) return c.json({ error: `The assistant’s draft is incomplete (${checked.error}). Try again or adjust it by hand.` }, 422);
+  const summary = (r.data as { summary?: unknown } | null)?.summary;
+  const cut = docText.length > 120_000 || (Array.isArray(b.lines) && b.lines.length > 1500) ? ' The document is long: only its first part was read, so check the end of the form against it.' : '';
+  return c.json({ draft: checked.template, summary: `${typeof summary === 'string' ? summary : ''}${cut}`.trim() });
 });
 
 // ---- checklists and the job package, filled on a job ---------------------------------------------------------

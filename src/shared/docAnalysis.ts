@@ -5,7 +5,10 @@
 import { ADD_TYPES, GLOBAL, SOP_COMPANIES, type AddType } from './knowledge';
 import { unzip } from './xlsxRead';
 
-const MAX_TEXT = 60_000;
+const MAX_TEXT = 150_000;
+/** Ends the text of a file that was too long to send whole, so the AI (and the person) know the rest is missing. */
+export const TEXT_CUT = '\n[The file goes on. Only its first part is given here.]';
+const cut = (s: string) => (s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + TEXT_CUT : s);
 const dec = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, '&');
 const runs = (xml: string, tag: string) => dec([...xml.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'g'))].map((m) => m[1]).join(''));
 
@@ -13,7 +16,7 @@ const runs = (xml: string, tag: string) => dec([...xml.matchAll(new RegExp(`<${t
 export async function extractText(name: string, bytes: Uint8Array): Promise<string | null> {
   const ext = (/\.([a-z0-9]+)$/i.exec(name)?.[1] ?? '').toLowerCase();
   const td = new TextDecoder();
-  if (ext === 'txt' || ext === 'csv') return td.decode(bytes.subarray(0, MAX_TEXT * 2)).slice(0, MAX_TEXT);
+  if (ext === 'txt' || ext === 'csv') return cut(td.decode(bytes));
   if (!['docx', 'pptx', 'xlsx', 'xlsm'].includes(ext)) return null;
   let files: Map<string, Uint8Array>;
   try { files = await unzip(bytes); } catch { return null; }
@@ -30,7 +33,7 @@ export async function extractText(name: string, bytes: Uint8Array): Promise<stri
     const inline = [...files.keys()].filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).map((k) => runs(get(k), 't')).join('\n');
     out = [...shared, inline].join('\n');
   }
-  return out.replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_TEXT) || null;
+  return cut(out.replace(/\n{3,}/g, '\n\n').trim()) || null;
 }
 
 /** Everything the form needs. Strings throughout: "" means not found in the document. */
@@ -80,7 +83,7 @@ Fields:
 - failure_types (lessons only): short labels such as Wire parted, Stuck tool, Leak.
 - author, revision (the number only, e.g. 3 for Rev 03), revision_date and published_on (YYYY-MM-DD), expires_on (YYYY-MM-DD, only if printed).
 - origin: external when the document belongs to a client or a manufacturer, else internal.
-- notes: one short sentence on anything unclear the person should check. "" if nothing.
+- notes: one short sentence on anything unclear the person should check, including a file whose text was cut. "" if nothing.
 
 Today is ${p.today}. The file is named "${p.fileName}".`;
 }
