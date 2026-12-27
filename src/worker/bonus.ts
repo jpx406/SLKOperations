@@ -119,10 +119,14 @@ bonus.put('/jobs/:id', async (c) => {
   const r = cleanLines(lines, cur.pool.cents, new Set(cur.crew.map((m) => m.employee_id)));
   if ('error' in r) return c.json({ error: r.error }, 400);
   const currency = cur.pool.rule?.currency ?? 'USD';
+  // a reopened job saved again: whoever keeps the same amount keeps their emailed statement; a new amount gets a new one
+  const before = cur.lines as { employee_id: string; amount_cents: number; currency?: string; statement_sent_at?: string | null }[];
+  const sentAt = (l: { employee_id: string; amount_cents: number }) =>
+    before.find((b) => b.employee_id === l.employee_id && b.amount_cents === l.amount_cents && b.currency === currency)?.statement_sent_at ?? null;
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM job_bonus_lines WHERE job_id = ?').bind(cur.job.id),
-    ...r.lines.map((l) => c.env.DB.prepare('INSERT INTO job_bonus_lines (id, job_id, employee_id, crew_role, share_pct, amount_cents, currency, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(crypto.randomUUID(), cur.job.id, l.employee_id, l.crew_role, l.share_pct, l.amount_cents, currency, user.username)),
+    ...r.lines.map((l) => c.env.DB.prepare('INSERT INTO job_bonus_lines (id, job_id, employee_id, crew_role, share_pct, amount_cents, currency, updated_by, statement_sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(crypto.randomUUID(), cur.job.id, l.employee_id, l.crew_role, l.share_pct, l.amount_cents, currency, user.username, sentAt(l))),
     audit(c.env, user, 'edit', cur.job.id, `Bonus distribution saved: ${r.lines.length} line(s), ${money(r.lines.reduce((a, l) => a + l.amount_cents, 0), currency)} of ${money(cur.pool.cents, currency)}`),
   ]);
   return c.json({ ok: true, bonus: await jobBonus(c.env, user, cur.job.id) });
@@ -202,33 +206,53 @@ bonus.get('/revenue', async (c) => {
   return c.json(r);
 });
 
-/** Emails each person their approved bonus in the current filters (Administrator Manual 1.1 Email Statements). */
+/** Emails each person their approved bonus in the current filters (Administrator Manual 1.1 Email Statements).
+ *  Bonus already on an emailed statement is left out, unless ?resend=1 asks for everything again. */
 bonus.post('/statements', async (c) => {
   const user = c.get('user');
   const s = scope(c);
+  const resend = c.req.query('resend') === '1';
   const { results } = await c.env.DB.prepare(
     // the WIREGUARD email first (it can't be edited here), then the one on the people list
-    `SELECT b.id, b.employee_id, e.full_name, coalesce(nullif(u.email, ''), e.contact_email) AS contact_email, b.amount_cents, b.currency, j.ticket_no, j.start_date
+    `SELECT b.id, b.employee_id, e.full_name, coalesce(nullif(u.email, ''), e.contact_email) AS contact_email, b.amount_cents, b.currency, b.statement_sent_at, j.ticket_no, j.start_date
      FROM job_bonus_lines b JOIN jobs j ON j.id = b.job_id JOIN employees e ON e.id = b.employee_id
        LEFT JOIN user_roles u ON e.wg_username IS NOT NULL AND lower(u.username) = lower(e.wg_username)
      WHERE ${s.where.join(' AND ')} AND b.status = 'approved' ORDER BY e.full_name, j.start_date`,
-  ).bind(...s.binds).all<{ id: string; employee_id: string; full_name: string; contact_email: string | null; amount_cents: number; currency: string; ticket_no: string | null; start_date: string | null }>();
+  ).bind(...s.binds).all<{ id: string; employee_id: string; full_name: string; contact_email: string | null; amount_cents: number; currency: string; statement_sent_at: string | null; ticket_no: string | null; start_date: string | null }>();
   const byPerson = new Map<string, typeof results>();
   for (const r of results) byPerson.set(r.employee_id, [...(byPerson.get(r.employee_id) ?? []), r]);
-  let sent = 0;
+  let sent = 0, skipped = 0;
   const noEmail: string[] = [], failed: string[] = [];
   const at = new Date().toISOString();
-  for (const lines of byPerson.values()) {
-    const p = lines[0];
+  for (const all of byPerson.values()) {
+    const due = resend ? all : all.filter((l) => !l.statement_sent_at);
+    if (!due.length) { skipped++; continue; }
+    const p = due[0];
     if (!p.contact_email) { noEmail.push(p.full_name); continue; }
     if (!c.env.EMAIL) break;
+    // marked before the email goes, so two people pressing the button together don't send it twice
+    const taken = await c.env.DB.prepare(`UPDATE job_bonus_lines SET statement_sent_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND status = 'approved'${resend ? '' : ' AND statement_sent_at IS NULL'} RETURNING id`)
+      .bind(at, JSON.stringify(due.map((l) => l.id))).all<{ id: string }>();
+    const ids = new Set(taken.results.map((x) => x.id));
+    const lines = due.filter((l) => ids.has(l.id));
+    if (!lines.length) { skipped++; continue; }
     const total = lines.reduce((a, l) => a + l.amount_cents, 0);
-    const text = [`Dear ${p.full_name},`, '', 'Your approved bonus for the selected period:', '', ...lines.map((l) => `${l.start_date ?? '—'} · ticket ${l.ticket_no ?? '—'} · ${money(l.amount_cents, l.currency)}`), '', `Total: ${money(total, p.currency)}`, '', 'Questions go to your SDM.'].join('\n');
+    const text = [
+      `Dear ${p.full_name},`, '', 'Your approved bonus for the selected period:', '',
+      ...lines.map((l) => `${l.start_date ?? '—'} · ticket ${l.ticket_no ?? '—'} · ${money(l.amount_cents, l.currency)}`), '',
+      `Total: ${money(total, p.currency)}`, '',
+      ...(lines.length < all.length ? ['Bonus already sent to you in an earlier statement is not included.', ''] : []),
+      'Questions go to your SDM.',
+    ].join('\n');
     // one address the mail service refuses must not stop everyone after it
-    try { await sendEmail(c.env, { to: p.contact_email, subject: 'Your bonus statement', text }); } catch (e) { console.error('bonus statement', e); failed.push(p.full_name); continue; }
-    await c.env.DB.prepare('UPDATE job_bonus_lines SET statement_sent_at = ? WHERE id IN (SELECT value FROM json_each(?))').bind(at, JSON.stringify(lines.map((l) => l.id))).run();
+    try { await sendEmail(c.env, { to: p.contact_email, subject: 'Your bonus statement', text }); } catch (e) {
+      console.error('bonus statement', e);
+      failed.push(p.full_name);
+      await c.env.DB.batch(lines.map((l) => c.env.DB.prepare('UPDATE job_bonus_lines SET statement_sent_at = ? WHERE id = ? AND statement_sent_at = ?').bind(l.statement_sent_at, l.id, at)));
+      continue;
+    }
     sent++;
   }
-  await audit(c.env, user, 'send', 'statements', `Bonus statements: ${sent} sent, ${noEmail.length} without an email${failed.length ? `, ${failed.length} failed` : ''}${c.env.EMAIL ? '' : ' (email sending not set up)'}`).run();
-  return c.json({ sent, noEmail, failed, people: byPerson.size, mailer: !!c.env.EMAIL });
+  await audit(c.env, user, 'send', 'statements', `Bonus statements${resend ? ' (all sent again)' : ''}: ${sent} sent, ${skipped} skipped (already sent), ${noEmail.length} without an email${failed.length ? `, ${failed.length} failed` : ''}${c.env.EMAIL ? '' : ' (email sending not set up)'}`).run();
+  return c.json({ sent, skipped, noEmail, failed, people: byPerson.size, mailer: !!c.env.EMAIL });
 });

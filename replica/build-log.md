@@ -2355,3 +2355,13 @@ Against ten runs of a horizontal well with Benchmark logs (kept in `replica/sour
 - **Face ID offer** on a phone: its text no longer shrinks to one word per line.
 
 **Verified:** `npm run check` (722 Node, 79 Worker tests; new: `tests/worker/diagrams.test.ts`, `tests/worker/formsAi.test.ts` against a stand-in for the Claude API) and the Vite build; AI Agent and Job board in the browser at 1440 px and 390 px with AI answers simulated: no console errors, no sideways scroll. Not run against the real Claude API, and the bonus notice was not checked in the browser. Not deployed.
+
+## 6z.98 Bonus statements already sent are skipped, with an option to send again
+
+- **Owner's decisions** (from the 6z.97 report): people already sent their statement are skipped, with an option to send again. The bonus split keeps including crew taken off a job before it ended, and the SDM can still approve a diagram without a colleague's verification: no change to either.
+- **Email statements** (`POST /api/bonus/statements`): only approved bonus not on an emailed statement yet goes out. Someone with a new job gets that job alone, and the email says earlier bonus is not included. `?resend=1` sends everything in the filters again. The answer and the audit row count who was skipped.
+- **No double emails:** the lines are marked as sent just before the email goes, so two people pressing the button together send one email each. When the mail service refuses the address, the mark is taken back and the person stays due.
+- **Reopened jobs:** when the distribution is saved again, whoever keeps the same amount keeps their sent mark. Whoever has a new amount gets a new statement.
+- **Bonus report:** the dialog says how many people will get an email and how many are skipped, with a "Send again" checkbox. It counts everyone in the filters. Before, it counted only the names found by the search box, though everyone in the filters was emailed.
+
+**Verified:** `npm run check` (722 Node, 81 Worker tests) and the Vite build; the dialog in the browser at 1440 px and 390 px with the send answer simulated: no console errors, no sideways scroll. No real email was sent. Not deployed.

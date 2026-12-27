@@ -13,7 +13,7 @@ import { BarChart, KpiTile, saveFile } from '../components/charts';
 import { FilterBar, useFilters } from '../components/FilterBar';
 import { SignatureBadge } from '../components/Signature';
 import { Banner, Button, Card, EmptyState, Field, PageTitle, Skeleton, cx, inputSized } from '../components/ui';
-import { useConfirm } from '../components/Dialog';
+import { Dialog, useConfirm } from '../components/Dialog';
 
 // Bonus (Administrator Manual 1 and 3): Report (per person), Analysis (trends and % of revenue), Rules (admin),
 // and the distribution on a job's Closure stage. Visible to whoever holds the Bonus tab.
@@ -25,6 +25,25 @@ function useLines(approved: boolean) {
   const [filters] = useFilters();
   const qs = [filtersToQuery(filters), approved ? '' : 'approved=0'].filter(Boolean).join('&');
   return { q: useQuery({ queryKey: ['bonus-lines', qs], queryFn: () => api<BLine[]>(`/bonus/lines?${qs}`) }), filters };
+}
+
+const persons = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
+
+/** Who gets a statement: only bonus not emailed yet, or everything again. */
+function StatementsDialog({ all, due, busy, onSend, onClose }: { all: number; due: number; busy: boolean; onSend: (resend: boolean) => void; onClose: () => void }) {
+  const [resend, setResend] = useState(false);
+  const n = resend ? all : due;
+  return (
+    <Dialog title="Email bonus statements" onClose={onClose} size="sm" alert hideClose>
+      <p className="mb-3 text-sm">{n ? `${persons(n)} in the current filters will get an email with ${resend ? 'all their approved bonus' : 'their bonus not sent yet'}.` : 'Everyone in the current filters already has their statement.'}</p>
+      {!resend && due > 0 && all > due && <p className="mb-3 text-sm text-text-muted">{persons(all - due)} already sent will be skipped.</p>}
+      {all > 0 && <label className="mb-4 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={resend} disabled={busy} onChange={(e) => setResend(e.target.checked)} />Send again, including bonus already sent</label>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="primary" loading={busy} disabled={!n} onClick={() => onSend(resend)}>{resend ? 'Send again' : 'Email statements'}</Button>
+      </div>
+    </Dialog>
+  );
 }
 
 export function BonusReport() {
@@ -44,22 +63,42 @@ export function BonusReport() {
   }, [q.data, q2]);
   const exportXlsx = () => saveFile(`bonus-report-${new Date().toISOString().slice(0, 10)}.xlsx`, workbook('Bonus report', ['Name', 'EID', 'Role', 'Jobs', 'Total bonus', 'Currency', 'Not yet approved'],
     people.map((p) => [p.name, p.eid, p.role ? ROLE_LABEL[p.role] : '', p.jobs.size, p.total / 100, p.currency, p.draft / 100]), [24, 10, 18, 7, 12, 8, 14]), XLSX);
-  const [ask, confirmDialog] = useConfirm();
-  const statements = async () => {
-    if (!(await ask({ title: `Email each person their approved bonus for the current filters (${people.length} people)?`, confirm: 'Email statements' }))) return;
+  const qc = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // everyone in the filters, not only the names found by the search box: that is who gets an email
+  const everyone = useMemo(() => {
+    const all = new Set<string>(), due = new Set<string>();
+    for (const l of q.data ?? []) { all.add(l.employee_id); if (!l.statement_sent_at) due.add(l.employee_id); }
+    return { all: all.size, due: due.size };
+  }, [q.data]);
+  const statements = async (resend: boolean) => {
+    setBusy(true);
     try {
-      const r = await api<{ sent: number; noEmail: string[]; failed: string[]; mailer: boolean }>(`/bonus/statements?${filtersToQuery(filters)}`, { method: 'POST' });
-      setNotice({ tone: r.mailer && !r.failed.length ? 'success' : 'warning', text: r.mailer ? `${r.sent} statement${r.sent === 1 ? '' : 's'} sent.${r.noEmail.length ? ` No email on the roster for ${r.noEmail.join(', ')}.` : ''}${r.failed.length ? ` The email could not be sent to ${r.failed.join(', ')}.` : ''}` : 'Email sending isn’t switched on yet (Cloudflare Email Service). Nothing was sent.' });
+      const qs = [filtersToQuery(filters), resend ? 'resend=1' : ''].filter(Boolean).join('&');
+      const r = await api<{ sent: number; skipped: number; noEmail: string[]; failed: string[]; mailer: boolean }>(`/bonus/statements?${qs}`, { method: 'POST' });
+      setNotice({
+        tone: r.mailer && !r.failed.length ? 'success' : 'warning',
+        text: !r.mailer ? 'Email sending isn’t switched on yet (Cloudflare Email Service). Nothing was sent.' : [
+          `${r.sent} statement${r.sent === 1 ? '' : 's'} sent.`,
+          r.skipped ? `${r.skipped} ${r.skipped === 1 ? 'person was' : 'people were'} skipped: already sent.` : '',
+          r.noEmail.length ? `No email on the roster for ${r.noEmail.join(', ')}.` : '',
+          r.failed.length ? `The email could not be sent to ${r.failed.join(', ')}.` : '',
+        ].filter(Boolean).join(' '),
+      });
     } catch (e) { setNotice({ tone: 'danger', text: (e as ApiError).message }); }
+    void qc.invalidateQueries({ queryKey: ['bonus-lines'] });
+    setBusy(false);
+    setAsking(false);
   };
   return (
     <section aria-labelledby="br-title">
-      {confirmDialog}
+      {asking && <StatementsDialog {...everyone} busy={busy} onSend={statements} onClose={() => { if (!busy) setAsking(false); }} />}
       <PageTitle aside={(
         <div className="flex flex-wrap gap-2 print:hidden">
           <Button size="sm" onClick={() => window.print()} disabled={!people.length}><Printer aria-hidden className="size-4" />Print</Button>
           <Button size="sm" onClick={exportXlsx} disabled={!people.length}><FileSpreadsheet aria-hidden className="size-4" />XLSX</Button>
-          {me?.menus.bonus?.edit && <Button size="sm" onClick={statements} disabled={!people.length || !approved}><Mail aria-hidden className="size-4" />Email statements</Button>}
+          {me?.menus.bonus?.edit && <Button size="sm" onClick={() => setAsking(true)} disabled={!people.length || !approved}><Mail aria-hidden className="size-4" />Email statements</Button>}
         </div>
       )}><span id="br-title">Bonus report</span></PageTitle>
         <FilterBar optionsPath="/filter-options" withStatus={false} />

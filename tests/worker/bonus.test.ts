@@ -126,4 +126,59 @@ describe('bonus distribution', () => {
     expect(await rows(t, `SELECT employee_id FROM job_bonus_lines WHERE job_id = ? AND statement_sent_at IS NOT NULL`, job)).toEqual([{ employee_id: e2 }]);
     expect(await rows(t, `SELECT summary FROM audit_log WHERE entity_type = 'bonus' OR summary LIKE 'Bonus statements%'`)).toContainEqual({ summary: expect.stringContaining('1 failed') });
   });
+
+  it('skips bonus already emailed, sends only what is new, and sends everything again when asked', async () => {
+    await run(t, 'DELETE FROM job_bonus_lines');
+    await run(t, `UPDATE employees SET contact_email = 'one@test' WHERE id = ?`, e1);
+    await run(t, `UPDATE employees SET contact_email = 'two@test' WHERE id = ?`, e2);
+    const first = await completedJob('B-OLD');
+    await saveSplit(sdm1, first);
+    expect((await call(t, 'POST', `/bonus/jobs/${first}/approve`, { cookie: sdm2, body: {} })).status).toBe(200);
+    let mail: { to: string; text: string }[] = [];
+    let refuse = false;
+    const EMAIL = { send: async (m: { to: string; text: string }) => { if (refuse) throw new Error('refused'); mail.push(m); } };
+    const send = async (qs = '') => { mail = []; return (await call({ ...t, env: { ...t.env, EMAIL } as never }, 'POST', `/bonus/statements${qs}`, { cookie: admin })).json; };
+
+    expect(await send()).toMatchObject({ sent: 2, skipped: 0 });
+    expect(await send()).toMatchObject({ sent: 0, skipped: 2 });
+    expect(mail).toEqual([]);
+
+    // a new job for e2 only: e2 gets that job alone
+    const second = await completedJob('B-NEW');
+    await run(t, `INSERT INTO job_bonus_lines (id, job_id, employee_id, crew_role, share_pct, amount_cents, currency, status) VALUES (?, ?, ?, 'slickline_operator', 100, 5000, 'USD', 'approved')`, crypto.randomUUID(), second, e2);
+    refuse = true;
+    expect(await send()).toMatchObject({ sent: 0, skipped: 1, failed: ['Omar Operator'] });
+    refuse = false; // a failed email is still due
+    expect(await send()).toMatchObject({ sent: 1, skipped: 1, failed: [] });
+    expect(mail.map((m) => m.to)).toEqual(['two@test']);
+    expect(mail[0].text).toContain('B-NEW');
+    expect(mail[0].text).not.toContain('B-OLD');
+    expect(mail[0].text).toContain('earlier statement is not included');
+
+    expect(await send('?resend=1')).toMatchObject({ sent: 2, skipped: 0 });
+    expect(mail.find((m) => m.to === 'two@test')?.text).toMatch(/B-OLD[\s\S]*B-NEW|B-NEW[\s\S]*B-OLD/);
+
+    // two people press the button together: one email each
+    await run(t, 'UPDATE job_bonus_lines SET statement_sent_at = NULL');
+    mail = [];
+    const env = { ...t, env: { ...t.env, EMAIL } as never };
+    await Promise.all([1, 2].map(() => call(env, 'POST', '/bonus/statements', { cookie: admin })));
+    expect(mail.map((m) => m.text.match(/B-(OLD|NEW)/g)).flat().sort()).toEqual(['B-NEW', 'B-OLD', 'B-OLD']);
+  });
+
+  it('a reopened job emails only the person whose amount changed', async () => {
+    await run(t, 'DELETE FROM job_bonus_lines');
+    const id = await completedJob('B-FIX');
+    await saveSplit(sdm1, id);
+    await call(t, 'POST', `/bonus/jobs/${id}/approve`, { cookie: sdm2, body: {} });
+    const to: string[] = [];
+    const env = { ...t, env: { ...t.env, EMAIL: { send: async (m: { to: string }) => { to.push(m.to); } } } as never };
+    await call(env, 'POST', '/bonus/statements', { cookie: admin });
+    expect(to.splice(0).sort()).toEqual(['one@test', 'two@test']);
+    expect((await call(t, 'POST', `/bonus/jobs/${id}/reopen`, { cookie: admin, body: { reason: 'wrong share' } })).status).toBe(200);
+    expect((await call(t, 'PUT', `/bonus/jobs/${id}`, { cookie: sdm1, body: { lines: [{ employee_id: e1, amount_cents: 60_000 }, { employee_id: e2, amount_cents: 30_000 }] } })).status).toBe(200);
+    expect((await call(t, 'POST', `/bonus/jobs/${id}/approve`, { cookie: sdm2, body: {} })).status).toBe(200);
+    await call(env, 'POST', '/bonus/statements', { cookie: admin });
+    expect(to).toEqual(['two@test']);
+  });
 });
